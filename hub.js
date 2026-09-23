@@ -126,6 +126,10 @@ const viewer=document.getElementById("modelViewer");
 const loading=document.getElementById("viewerLoading");
 const errorBox=document.getElementById("viewerError");
 const download=document.getElementById("viewerDownload");
+const characterBox=document.getElementById("viewerCharacter");
+const animationSelect=document.getElementById("viewerAnimation");
+const playButton=document.getElementById("viewerPlay");
+let animationPlaying=false;
 
 async function loadPreviewMetadata(job){
   const refImg=document.getElementById("viewerReference");
@@ -137,6 +141,8 @@ async function loadPreviewMetadata(job){
   refEmpty.textContent="Buscando referencia…";
   qa.className="qa-card";
   qa.textContent="Leyendo QA…";
+  characterBox.className="character-card";
+  characterBox.textContent="Leyendo rig…";
 
   try{
     const request=await fetchJson(requestUrlFor(job));
@@ -167,9 +173,30 @@ async function loadPreviewMetadata(job){
       qa.className="qa-card legacy";
       qa.innerHTML="<strong>LEGACY MODEL</strong><span>Creado antes del nuevo Quality Gate.</span>";
     }
+
+    const ch=manifest.character||null;
+    if(ch){
+      const facial=ch.facial||{};
+      const secondary=ch.secondary_motion||{};
+      const chips=[
+        ["Rig",!!ch.rig_ready],["Animation",!!ch.animation_ready],["Jaw",!!facial.jaw],
+        ["Blink",!!(facial.blink_l&&facial.blink_r)],["Hair",!!secondary.hair_ready],["Cloth",!!secondary.cloth_ready]
+      ];
+      const clips=(ch.animation_clips||[]).map(x=>esc(x)).join(", ");
+      const chipHtml=chips.map(pair=>"<span class=\"status-chip "+(pair[1]?"on":"off")+"\">"+esc(pair[0])+"</span>").join("");
+      characterBox.className="character-card "+(ch.rig_ready?"pass":"pending");
+      characterBox.innerHTML="<div class=\"character-status-row\">"+chipHtml+"</div>"
+        +"<div class=\"character-meta\"><strong>"+esc(ch.skeleton_type||"hayuya_humanoid_v1")+"</strong></div>"
+        +"<div class=\"character-meta\">"+(clips?"Clips: "+clips:"No embedded clips yet.")+"</div>";
+    }else{
+      characterBox.className="character-card legacy";
+      characterBox.innerHTML="<strong>STATIC / LEGACY</strong><span>Este GLB todavía no tiene metadata Character v2.</span>";
+    }
   }catch(_){
     qa.className="qa-card legacy";
     qa.innerHTML="<strong>QA INFO N/A</strong><span>No hay manifest del gate para este modelo.</span>";
+    characterBox.className="character-card legacy";
+    characterBox.innerHTML="<strong>CHARACTER INFO N/A</strong><span>No pude leer metadata de rig.</span>";
   }
 }
 
@@ -182,6 +209,11 @@ function openViewer(job){
   loading.hidden=false;
   errorBox.hidden=true;
   viewer.removeAttribute("src");
+  animationSelect.innerHTML="<option value=\"\">Static</option>";
+  animationSelect.disabled=true;
+  playButton.disabled=true;
+  playButton.textContent="Play animation";
+  animationPlaying=false;
   viewer.src=url;
   download.href=url;
   download.download=`${job.jobId}.glb`;
@@ -194,13 +226,32 @@ function closeViewer(){
   modal.classList.remove("open");
   modal.setAttribute("aria-hidden","true");
   document.body.classList.remove("modal-open");
+  try{viewer.pause();}catch(_){}
   viewer.removeAttribute("src");
+  animationSelect.innerHTML="<option value=\"\">Static</option>";
+  animationSelect.disabled=true;
+  playButton.disabled=true;
+  animationPlaying=false;
   const refImg=document.getElementById("viewerReference");
   refImg.hidden=true;
   refImg.removeAttribute("src");
   activeJob=null;
 }
-viewer.addEventListener("load",()=>{loading.hidden=true;errorBox.hidden=true;});
+viewer.addEventListener("load",()=>{
+  loading.hidden=true;
+  errorBox.hidden=true;
+  const clips=Array.isArray(viewer.availableAnimations)?viewer.availableAnimations:[];
+  animationSelect.innerHTML="<option value=\"\">Static</option>"+clips.map(name=>"<option value=\""+esc(name)+"\">"+esc(name)+"</option>").join("");
+  animationSelect.disabled=clips.length===0;
+  playButton.disabled=clips.length===0;
+  if(clips.length){
+    const preferred=clips.find(x=>/idle|breath/i.test(x))||clips[0];
+    animationSelect.value=preferred;
+    viewer.animationName=preferred;
+    try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause animation";}
+    catch(_){animationPlaying=false;playButton.textContent="Play animation";}
+  }
+});
 viewer.addEventListener("error",()=>{loading.hidden=true;errorBox.hidden=false;});
 
 document.getElementById("jobs").addEventListener("click",e=>{
@@ -212,6 +263,18 @@ document.getElementById("jobs").addEventListener("click",e=>{
 document.getElementById("viewerClose").addEventListener("click",closeViewer);
 modal.addEventListener("click",e=>{if(e.target===modal)closeViewer();});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&modal.classList.contains("open"))closeViewer();});
+
+animationSelect.addEventListener("change",()=>{
+  const name=animationSelect.value;
+  if(!name){try{viewer.pause();}catch(_){} animationPlaying=false;playButton.textContent="Play animation";return;}
+  viewer.animationName=name;
+  try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause animation";}catch(_){}
+});
+playButton.addEventListener("click",()=>{
+  if(!animationSelect.value)return;
+  if(animationPlaying){try{viewer.pause();}catch(_){} animationPlaying=false;playButton.textContent="Play animation";}
+  else{try{viewer.play({repetitions:Infinity});}catch(_){} animationPlaying=true;playButton.textContent="Pause animation";}
+});
 
 document.getElementById("viewerReset").addEventListener("click",()=>{
   viewer.cameraOrbit="auto auto auto";
