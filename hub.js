@@ -26,11 +26,13 @@ function parseHubComment(c){
   const body=c.body||"";
   const m=body.match(/(?:🟡|🟢|✅|❌)?\s*\*\*(WAITING|RUNNING|DONE|FAILED)\*\*\s*—\s*\*\*(.+?)\*\*\s*\/\s*`([A-Za-z0-9._-]+)`\s*—\s*([^\n]+)/i);
   if(!m) return null;
+  const reasonMatch=body.match(/\n\s*Reason:\s*([^\n]+)/i);
   return {
     state:m[1].toLowerCase(),
     owner:m[2].trim(),
     jobId:m[3].trim(),
     title:m[4].trim(),
+    reason:reasonMatch?reasonMatch[1].trim():"",
     url:c.html_url||`https://github.com/${REPO}/issues/55`,
     runNumber:"hub",
     createdAt:c.updated_at||c.created_at||new Date().toISOString()
@@ -64,6 +66,7 @@ function render(){
         </div>
         <span class="badge ${j.state}">${j.state.toUpperCase()}</span>
       </div>
+      ${j.reason?`<div class="job-reason">${esc(j.reason)}</div>`:""}
       <div class="meta">
         <span>${j.runNumber==="hub"?"HAYUYA Hub":"Action #"+j.runNumber}</span>
         <span>${j.state==="done"?"Tap → 3D Preview":age(j.createdAt)}</span>
