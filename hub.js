@@ -334,9 +334,17 @@ document.getElementById("viewerPhoto").addEventListener("click",async()=>{
 const editorModal=document.getElementById("editorModal");
 const editorTabs=document.getElementById("editorTabs");
 const audioPreview=document.getElementById("audioPreview");
+const audioPreviewLabel=document.getElementById("audioPreviewLabel");
+const audioPrev=document.getElementById("audioPrev");
+const audioNext=document.getElementById("audioNext");
+const editorSearch=document.getElementById("editorSearch");
+const editorOnlyReady=document.getElementById("editorOnlyReady");
 const libraryIndex=new Map();
 let libraryCache=null;
 let editorRecipe=null;
+let activeAudioFiles=[];
+let activeAudioIndex=0;
+let activeAudioPoolLabel="";
 
 function recipeKey(jobId){return "hayuya_recipe_"+jobId;}
 function emptyRecipe(job){
@@ -435,6 +443,45 @@ function registerLibraryItem(kind,item,extra={}){
   libraryIndex.set(key,{kind,item,...extra});
   return key;
 }
+function searchableText(...values){
+  return values.flat(Infinity).filter(Boolean).join(" ").toLowerCase();
+}
+function applyEditorFilter(){
+  const panel=document.querySelector(".editor-panel.active");
+  if(!panel)return;
+  const q=(editorSearch.value||"").trim().toLowerCase();
+  const onlyReady=editorOnlyReady.checked;
+  panel.querySelectorAll(".library-card").forEach(card=>{
+    const match=!q||(card.dataset.search||"").includes(q);
+    const ready=!onlyReady||card.dataset.ready==="1";
+    card.hidden=!(match&&ready);
+  });
+  panel.querySelectorAll(".library-section").forEach(section=>{
+    const cards=[...section.querySelectorAll(".library-card")];
+    if(cards.length)section.hidden=!cards.some(card=>!card.hidden);
+  });
+}
+function setAudioPool(item){
+  activeAudioFiles=Array.isArray(item&&item.files)?item.files.filter(Boolean):[];
+  activeAudioIndex=0;
+  activeAudioPoolLabel=item&&item.label?item.label:"";
+  playActiveAudio();
+}
+function playActiveAudio(){
+  const total=activeAudioFiles.length;
+  audioPrev.disabled=total<2;
+  audioNext.disabled=total<2;
+  if(!total){
+    audioPreview.removeAttribute("src");
+    audioPreviewLabel.textContent=activeAudioPoolLabel?activeAudioPoolLabel+" · no preview files":"Pick a sound pool.";
+    return;
+  }
+  activeAudioIndex=(activeAudioIndex+total)%total;
+  const file=activeAudioFiles[activeAudioIndex];
+  audioPreview.src=repoFileUrl(file);
+  audioPreviewLabel.textContent=activeAudioPoolLabel+" · "+(activeAudioIndex+1)+"/"+total+" · "+file.split("/").pop();
+  audioPreview.play().catch(()=>{});
+}
 function renderAnimationCatalog(data){
   libraryIndex.clear();
   const basic=(data.groups||[]).find(g=>g.id==="basic");
@@ -454,7 +501,8 @@ function renderAnimationCatalog(data){
         ].filter(Boolean).join(" · ");
         const oneTap=item.availability==="local";
         const buttonLabel=oneTap?"One tap apply":"Add to plan";
-        return '<article class="library-card">'
+        const search=searchableText(item.label,item.source,item.performer,item.clip,item.categories,cat.label,group.label);
+        return '<article class="library-card" data-search="'+esc(search)+'" data-ready="'+(oneTap?"1":"0")+'">'
           +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong>'+availabilityBadge(item)+'</div>'
           +(meta?'<div class="library-meta">'+esc(meta)+'</div>':"")
           +(item.license?'<div class="library-license">'+esc(item.license)+'</div>':"")
@@ -482,11 +530,13 @@ function renderAudioCatalog(data){
     const items=(cat.subcategories||[]).map(item=>{
       registerLibraryItem("audio",item,{category:cat.id,categoryLabel:cat.label});
       const count=Array.isArray(item.files)?item.files.length:(item.directory?"pool":"");
-      return '<article class="library-card">'
+      const search=searchableText(item.label,item.source,cat.label,item.notes,item.files);
+      return '<article class="library-card" data-search="'+esc(search)+'" data-ready="1">'
         +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong><span class="lib-badge local">LOCAL CC0</span></div>'
-        +'<div class="library-meta">'+esc(item.source||"")+(count?' · '+esc(count):"")+'</div>'
+        +'<div class="library-meta">'+esc(item.source||"")+(count?' · '+esc(count)+" sounds":"")+'</div>'
+        +(item.notes?'<div class="library-note">'+esc(item.notes)+'</div>':"")
         +'<div class="library-card-actions">'
-        +'<button class="audio-listen" data-audio-id="'+esc(item.id)+'">Preview</button>'
+        +'<button class="audio-listen" data-audio-id="'+esc(item.id)+'">Preview pool</button>'
         +'<button data-library-kind="audio" data-library-id="'+esc(item.id)+'" data-default-label="One tap add">One tap add</button>'
         +'</div></article>';
     }).join("");
@@ -498,7 +548,8 @@ function renderAddonCatalog(data){
   document.getElementById("addonLibrary").innerHTML=(data.categories||[]).map(cat=>{
     const items=(cat.items||[]).map(item=>{
       registerLibraryItem("addon",item,{category:cat.id,categoryLabel:cat.label});
-      return '<article class="library-card">'
+      const search=searchableText(item.label,item.type,cat.label,item.requires,item.target_patterns,item.events);
+      return '<article class="library-card" data-search="'+esc(search)+'" data-ready="1">'
         +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong><span class="lib-badge local">HAYUYA</span></div>'
         +'<div class="library-meta">'+esc(item.type||"")+'</div>'
         +'<div class="library-card-actions"><button data-library-kind="addon" data-library-id="'+esc(item.id)+'" data-default-label="One tap add">One tap add</button></div>'
@@ -538,6 +589,7 @@ async function openEditor(){
     renderAddonCatalog(libs.addons);
     renderRecipeSummary();
     refreshLibrarySelectedStates();
+    applyEditorFilter();
   }catch(err){
     document.getElementById("packageStatus").textContent="Library load failed: "+err.message;
   }
@@ -550,7 +602,13 @@ function closeEditor(){
 function switchEditorTab(name){
   document.querySelectorAll("#editorTabs button").forEach(b=>b.classList.toggle("active",b.dataset.editorTab===name));
   document.querySelectorAll("[data-editor-panel]").forEach(p=>p.classList.toggle("active",p.dataset.editorPanel===name));
+  applyEditorFilter();
 }
+editorSearch.addEventListener("input",applyEditorFilter);
+editorOnlyReady.addEventListener("change",applyEditorFilter);
+audioPrev.addEventListener("click",()=>{if(activeAudioFiles.length){activeAudioIndex--;playActiveAudio();}});
+audioNext.addEventListener("click",()=>{if(activeAudioFiles.length){activeAudioIndex++;playActiveAudio();}});
+audioPreview.addEventListener("ended",()=>{if(activeAudioFiles.length>1){activeAudioIndex++;playActiveAudio();}});
 document.getElementById("viewerEdit").addEventListener("click",openEditor);
 document.getElementById("editorClose").addEventListener("click",closeEditor);
 editorModal.addEventListener("click",e=>{if(e.target===editorModal)closeEditor();});
@@ -563,11 +621,7 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
   if(preview){
     const hit=libraryIndex.get("audio:"+preview.dataset.audioId);
     const item=hit&&hit.item;
-    const file=item&&Array.isArray(item.files)&&item.files[0];
-    if(file){
-      audioPreview.src=repoFileUrl(file);
-      audioPreview.play().catch(()=>{});
-    }
+    if(item)setAudioPool(item);
     return;
   }
   const btn=e.target.closest("[data-library-kind][data-library-id]");
