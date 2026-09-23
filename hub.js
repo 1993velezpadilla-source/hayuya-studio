@@ -454,16 +454,17 @@ async function fetchJsonOptional(url,fallback){
 }
 async function loadLibraries(){
   if(libraryCache)return libraryCache;
-  const [animations,audio,addons,assetProfiles,weapons,motion,weaponInventory]=await Promise.all([
+  const [animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,weaponSpec]=await Promise.all([
     fetchJson(repoFileUrl("hayuya/library/zombie_animations.json")),
     fetchJson(repoFileUrl("hayuya/library/zombie_audio.json")),
     fetchJson(repoFileUrl("hayuya/library/character_addons.json")),
     fetchJson(repoFileUrl("hayuya/standards/hayuya_asset_profiles_v1.json")),
     fetchJson(repoFileUrl("hayuya/library/weapon_animations.json")),
     fetchJson(repoFileUrl("hayuya/library/procedural_motion.json")),
-    fetchJsonOptional(repoFileUrl("hayuya/weapon_library/quaternius-animated-guns/inventory.json"),{assets:[]})
+    fetchJsonOptional(repoFileUrl("hayuya/weapon_library/quaternius-animated-guns/inventory.json"),{assets:[]}),
+    fetchJson(repoFileUrl("hayuya/standards/hayuya_weapon_animation_v1.json"))
   ]);
-  libraryCache={animations,audio,addons,assetProfiles,weapons,motion,weaponInventory};
+  libraryCache={animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,weaponSpec};
   return libraryCache;
 }
 function animationBankFor(item){
@@ -589,6 +590,80 @@ function renderAnimationCatalog(data){
     +'<section class="library-section"><h3>CC0 Expansion</h3><div class="library-note-block">Free expansion packs selected for ingestion into the one-tap library.</div></section>'
     +renderGroup(cc0,"animation");
   document.getElementById("mocapLibrary").innerHTML=renderGroup(mocap,"mocap");
+}
+function renderAssetProfiles(data){
+  const current=editorRecipe&&editorRecipe.asset_profile||"auto";
+  const autoCard='<article class="library-card profile-card '+(current==="auto"?"profile-selected":"")+'" data-search="auto automatic detect model type" data-ready="1">'
+    +'<div class="library-card-top"><strong>Auto Detect</strong><span class="lib-badge local">DEFAULT</span></div>'
+    +'<div class="library-meta">HAYUYA chooses the correct pipeline from the asset structure and job intent.</div>'
+    +'<div class="library-card-actions"><button data-profile-id="auto">Use Auto</button></div></article>';
+  const cards=(data.profiles||[]).map(p=>{
+    const selected=current===p.id;
+    const systems=(p.animation_systems||[]).join(" · ");
+    const qa=(p.required_qa||[]).join(" · ");
+    return '<article class="library-card profile-card '+(selected?"profile-selected":"")+'" data-search="'+esc(searchableText(p.id,p.label,p.animation_systems,p.required_qa))+'" data-ready="1">'
+      +'<div class="library-card-top"><strong>'+esc(p.label)+'</strong><span class="lib-badge '+(selected?"local":"")+'">'+(selected?"SELECTED":"PROFILE")+'</span></div>'
+      +'<div class="library-meta">'+esc(p.id)+'</div>'
+      +'<div class="library-note">Motion: '+esc(systems)+'</div>'
+      +'<div class="library-meta">QA: '+esc(qa)+'</div>'
+      +'<div class="library-card-actions"><button data-profile-id="'+esc(p.id)+'">'+(selected?"Selected ✓":"Use profile")+'</button></div></article>';
+  }).join("");
+  document.getElementById("assetProfileLibrary").innerHTML='<section class="library-section"><h3>Model Type</h3>'+autoCard+cards+'</section>';
+}
+function renderWeaponCatalog(data,inventory,spec){
+  const local=(inventory.assets||[]).map((asset,idx)=>{
+    const id="local_weapon_"+String(asset.family_guess||"unknown")+"_"+idx;
+    const item={
+      id,
+      label:(asset.source_file||"Animated weapon").replace(/\.(blend|fbx|glb)$/i,""),
+      source:"quaternius-animated-guns",
+      availability:"local_library",
+      family:asset.family_guess||"unknown",
+      actions:asset.actions||[],
+      one_tap_ready:false
+    };
+    registerLibraryItem("weapon",item,{category:"local_templates",categoryLabel:"Local animated weapon templates"});
+    return '<article class="library-card" data-search="'+esc(searchableText(item.label,item.family,item.actions))+'" data-ready="0">'
+      +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong><span class="lib-badge local">LOCAL TEMPLATE</span></div>'
+      +'<div class="library-meta">'+esc(item.family)+' · '+esc((item.actions||[]).join(", "))+'</div>'
+      +'<div class="library-note">Mechanical template. HAYUYA compatibility gate must match family + moving parts before retarget.</div>'
+      +'<div class="library-card-actions"><button data-library-kind="weapon" data-library-id="'+esc(id)+'" data-default-label="Add template">Add template</button></div></article>';
+  }).join("");
+
+  const sources=(data.groups||[]).map(group=>{
+    const items=(group.items||[]).map(item=>{
+      registerLibraryItem("weapon",item,{category:group.id,categoryLabel:group.label});
+      const ready=item.availability==="local";
+      return '<article class="library-card" data-search="'+esc(searchableText(item.label,item.models,item.family,item.notes,group.label))+'" data-ready="'+(ready?"1":"0")+'">'
+        +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong>'+availabilityBadge(item)+'</div>'
+        +(item.family?'<div class="library-meta">Family: '+esc(item.family)+'</div>':"")
+        +(item.notes?'<div class="library-note">'+esc(item.notes)+'</div>':"")
+        +'<div class="library-card-actions"><button data-library-kind="weapon" data-library-id="'+esc(item.id)+'" data-default-label="Add to plan">Add to plan</button>'
+        +(item.source_url?'<a href="'+esc(item.source_url)+'" target="_blank" rel="noreferrer">Source</a>':"")
+        +'</div></article>';
+    }).join("");
+    return '<section class="library-section"><h3>'+esc(group.label)+'</h3>'+items+'</section>';
+  }).join("");
+
+  const families=Object.entries((spec&&spec.families)||{}).map(([id,v])=>'<span class="status-chip">'+esc(id)+'</span>').join("");
+  document.getElementById("weaponAnimationLibrary").innerHTML=
+    '<section class="library-section"><h3>Compatibility Families</h3><div class="library-note-block">HAYUYA blocks incompatible mechanisms automatically.<div class="character-status-row" style="margin-top:8px">'+families+'</div></div></section>'
+    +'<section class="library-section"><h3>Local Animated Templates</h3>'+(local||'<div class="library-empty">Weapon library ingest is still running.</div>')+'</section>'
+    +sources;
+}
+function renderMotionCatalog(data){
+  document.getElementById("motionLibrary").innerHTML=(data.categories||[]).map(cat=>{
+    const items=(cat.items||[]).map(item=>{
+      registerLibraryItem("motion",item,{category:cat.id,categoryLabel:cat.label});
+      const compatible=!editorRecipe||editorRecipe.asset_profile==="auto"||(item.profiles||[]).includes(editorRecipe.asset_profile);
+      return '<article class="library-card" data-search="'+esc(searchableText(item.label,item.profiles,item.system,cat.label))+'" data-ready="'+(item.one_tap_ready?"1":"0")+'">'
+        +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong><span class="lib-badge '+(compatible?"local":"review")+'">'+(compatible?"ONE TAP":"OTHER PROFILE")+'</span></div>'
+        +'<div class="library-meta">'+esc(item.system)+' · '+esc((item.profiles||[]).join(", "))+'</div>'
+        +'<div class="library-card-actions"><button data-library-kind="motion" data-library-id="'+esc(item.id)+'" data-default-label="One tap add">One tap add</button></div>'
+        +'</article>';
+    }).join("");
+    return '<section class="library-section"><h3>'+esc(cat.label)+'</h3>'+items+'</section>';
+  }).join("");
 }
 function renderAudioCatalog(data){
   const html=(data.categories||[]).map(cat=>{
