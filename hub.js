@@ -208,9 +208,23 @@ async function loadPreviewMetadata(job){
         +"<div class=\"character-meta\"><strong>"+esc(ch.skeleton_type||"hayuya_humanoid_v1")+"</strong></div>"
         +"<div class=\"character-meta\">"+(clips?"Clips: "+clips:"No embedded clips yet.")+"</div>"
         +(deform.action_count?"<div class=\"character-meta\">Animation QA: "+esc(deform.action_count)+" clips sampled</div>":"");
+    }else if(manifest.asset){
+      const asset=manifest.asset;
+      const systems=(asset.animation_systems||[]).join(", ");
+      const chips=[
+        ["Animation requested",!!asset.animation_requested],
+        ["Procedural",!!asset.procedural_motion_ready],
+        ["Mechanical rig",!!asset.mechanical_rig_ready]
+      ];
+      const chipHtml=chips.map(pair=>"<span class=\"status-chip "+(pair[1]?"on":"off")+"\">"+esc(pair[0])+"</span>").join("");
+      characterBox.className="character-card "+(asset.requires_profile_postprocess?"pending":"pass");
+      characterBox.innerHTML="<div class=\"character-status-row\">"+chipHtml+"</div>"
+        +"<div class=\"character-meta\"><strong>"+esc(asset.profile||manifest.asset_profile||"asset")+"</strong></div>"
+        +"<div class=\"character-meta\">Motion systems: "+esc(systems||"none selected")+"</div>"
+        +(asset.requires_profile_postprocess?"<div class=\"character-meta\">Profile-specific postprocess required before game-ready.</div>":"");
     }else{
       characterBox.className="character-card legacy";
-      characterBox.innerHTML="<strong>STATIC / LEGACY</strong><span>Este GLB todavía no tiene metadata Character v2.</span>";
+      characterBox.innerHTML="<strong>STATIC / LEGACY</strong><span>Este GLB todavía no tiene metadata Asset v2.</span>";
     }
   }catch(_){
     qa.className="qa-card legacy";
