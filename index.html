@@ -116,16 +116,19 @@
     <div class="editor-shell" role="dialog" aria-modal="true" aria-labelledby="editorTitle">
       <header class="editor-header">
         <div>
-          <div class="owner">HAYUYA CHARACTER EDITOR</div>
-          <div id="editorTitle" class="editor-title">Character</div>
+          <div class="owner">HAYUYA ASSET EDITOR</div>
+          <div id="editorTitle" class="editor-title">Asset</div>
           <div id="editorSubtitle" class="jobid"></div>
         </div>
         <button id="editorClose" class="viewer-close" aria-label="Cerrar editor">✕</button>
       </header>
 
       <nav class="editor-tabs" id="editorTabs">
-        <button class="active" data-editor-tab="zombie">Zombie Animations</button>
+        <button class="active" data-editor-tab="asset">Asset Setup</button>
+        <button data-editor-tab="zombie">Zombie Animations</button>
         <button data-editor-tab="mocap">Real Mocap</button>
+        <button data-editor-tab="weapon">Weapon Animations</button>
+        <button data-editor-tab="motion">Motion FX</button>
         <button data-editor-tab="audio">Zombie Audio</button>
         <button data-editor-tab="addons">Add-ons</button>
         <button data-editor-tab="package">Package</button>
@@ -137,13 +140,25 @@
           <label class="editor-ready-toggle"><input id="editorOnlyReady" type="checkbox"> One-tap ready only</label>
         </div>
 
-        <div class="editor-panel active" data-editor-panel="zombie">
+        <div class="editor-panel active" data-editor-panel="asset">
+          <div class="editor-intro">Choose what this model really is. HAYUYA changes rigging, motion, QA and export rules instead of forcing every object through the same character pipeline.</div>
+          <div id="assetProfileLibrary" class="library-grid"></div>
+        </div>
+        <div class="editor-panel" data-editor-panel="zombie">
           <div class="editor-intro">Walking, chase, attacks, crawlers, hits, deaths, idles and transitions — organized by role. One tap adds the motion to this character recipe.</div>
           <div id="zombieAnimationLibrary" class="library-grid"></div>
         </div>
         <div class="editor-panel" data-editor-panel="mocap">
           <div class="editor-intro">Human-performed zombie motion capture is kept separate from the standard library. Packs not yet ingested stay clearly marked as external.</div>
           <div id="mocapLibrary" class="library-grid"></div>
+        </div>
+        <div class="editor-panel" data-editor-panel="weapon">
+          <div class="editor-intro">Weapon motion is family-aware. HAYUYA must match the real mechanism: pistol magazine, revolver cylinder, pump/tube shotgun, break-action, bolt-action, rifle/SMG magazine, belt-fed, launcher, and their actual moving parts.</div>
+          <div id="weaponAnimationLibrary" class="library-grid"></div>
+        </div>
+        <div class="editor-panel" data-editor-panel="motion">
+          <div class="editor-intro">Animation is not only bones. Grass and trees use wind/vertex motion; doors, wheels and mechanical props use detected pivots and transform channels.</div>
+          <div id="motionLibrary" class="library-grid"></div>
         </div>
         <div class="editor-panel" data-editor-panel="audio">
           <div class="editor-intro">Zombie vocals, attacks, pain, deaths, screams, footsteps and crawler/wet movement. Tap a pool to attach it to the character recipe.</div>
