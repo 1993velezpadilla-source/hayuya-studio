@@ -8,7 +8,7 @@ module.exports=async function handler(req,res){
     return res.status(405).json({error:"POST only"});
   }
 
-  const token=process.env.HAYUYA_GITHUB_TOKEN||"";
+  const token=process.env.HAYUYA_GITHUB_TOKEN||process.env.GITHUB_TOKEN||process.env.GH_TOKEN||"";
   if(!token){
     return res.status(503).json({error:"HAYUYA package service is not connected to GitHub yet."});
   }
