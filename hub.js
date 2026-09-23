@@ -423,7 +423,8 @@ async function loadLibraries(){
 }
 function availabilityBadge(item){
   const a=item.availability||"local";
-  if(a==="local")return '<span class="lib-badge local">LOCAL</span>';
+  if(a==="local")return '<span class="lib-badge local">LOCAL / ONE TAP</span>';
+  if(a==="local_mapping_pending")return '<span class="lib-badge review">LOCAL / RETARGET</span>';
   if(a==="external_download_required")return '<span class="lib-badge external">FREE / EXTERNAL</span>';
   if(a==="external_license_review")return '<span class="lib-badge review">LICENSE REVIEW</span>';
   if(a==="paid_external")return '<span class="lib-badge paid">PAID / EXTERNAL</span>';
@@ -458,6 +459,7 @@ function renderAnimationCatalog(data){
           +(meta?'<div class="library-meta">'+esc(meta)+'</div>':"")
           +(item.license?'<div class="library-license">'+esc(item.license)+'</div>':"")
           +(item.license_note?'<div class="library-note">'+esc(item.license_note)+'</div>':"")
+          +(item.note?'<div class="library-note">'+esc(item.note)+'</div>':"")
           +'<div class="library-card-actions">'
           +'<button data-library-kind="'+kind+'" data-library-id="'+esc(item.id)+'" data-default-label="'+buttonLabel+'">'+buttonLabel+'</button>'
           +(item.source_url?'<a href="'+esc(item.source_url)+'" target="_blank" rel="noreferrer">Source</a>':"")
@@ -472,7 +474,7 @@ function renderAnimationCatalog(data){
   document.getElementById("zombieAnimationLibrary").innerHTML=
     renderGroup(basic,"animation")
     +'<section class="library-section"><h3>CC0 Expansion</h3><div class="library-note-block">Free expansion packs selected for ingestion into the one-tap library.</div></section>'
-    +renderGroup(cc0,"mocap");
+    +renderGroup(cc0,"animation");
   document.getElementById("mocapLibrary").innerHTML=renderGroup(mocap,"mocap");
 }
 function renderAudioCatalog(data){
@@ -594,7 +596,9 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
       added_at:new Date().toISOString()
     };
     upsertSelection(kind,payload);
-    if(kind==="animation" && item.clip){
+    if(kind==="animation" && item.availability!=="local"){
+      document.getElementById("packageStatus").textContent="Added to plan. This clip still needs skeleton mapping/ingest, so Hayuya will not mark the package game-ready yet.";
+    }else if(kind==="animation" && item.clip){
       const clips=Array.isArray(viewer.availableAnimations)?viewer.availableAnimations:[];
       if(clips.includes(item.clip)){
         animationSelect.value=item.clip;
