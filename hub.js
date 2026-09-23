@@ -634,7 +634,11 @@ function renderHayuyaAuto(spec,research){
     planStatus=String(manifestPlan.status||planStatus).toUpperCase();
     planText="Motion system: "+String(manifestPlan.motion_system||"auto")
       +(manifestPlan.weapon_family&&manifestPlan.weapon_family!=="auto"?" · "+manifestPlan.weapon_family:"")
+      +(manifestPlan.motion_strategy?" · "+manifestPlan.motion_strategy.replaceAll("_"," "):"")
       +(manifestPlan.preview_set&&manifestPlan.preview_set.length?" · Preview: "+manifestPlan.preview_set.join(", "):"");
+    if(manifestPlan.learned_examples&&manifestPlan.learned_examples.length){
+      planText+=" · Learned examples: "+manifestPlan.learned_examples.map(x=>x.source_file).join(", ");
+    }
   }else if(profile==="weapon.firearm"){
     planText="Firearm family: "+currentFamily+". If ambiguous, HAYUYA researches identity/mechanism online, then requires model-part proof before GAME READY.";
   }
