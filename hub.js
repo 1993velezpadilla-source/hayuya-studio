@@ -711,11 +711,13 @@ function renderRecipeSummary(){
   const rows=[
     ["Animations",s.animations],
     ["Real Mocap",s.real_mocap],
+    ["Weapon Animations",s.weapon_animations],
+    ["Motion FX",s.procedural_motion],
     ["Audio",s.audio],
     ["Add-ons",s.addons]
   ];
   document.getElementById("recipeSummary").innerHTML=
-    '<div class="recipe-head"><div><div class="owner">CURRENT BUILD RECIPE</div><strong>'+esc(editorRecipe.title)+'</strong></div><span>'+esc(editorRecipe.job_id)+'</span></div>'
+    '<div class="recipe-head"><div><div class="owner">CURRENT BUILD RECIPE</div><strong>'+esc(editorRecipe.title)+'</strong><div class="library-meta">'+esc(editorRecipe.asset_profile||"auto")+'</div></div><span>'+esc(editorRecipe.job_id)+'</span></div>'
     +'<div class="recipe-bank '+bankClass+'">'+esc(bankText)+'</div>'
     +rows.map(([label,items])=>'<div class="recipe-row"><strong>'+label+'</strong><span>'+items.length+'</span><div class="recipe-items">'
       +(items.length?items.map(x=>'<button class="recipe-token" data-remove-kind="'+esc(x.kind||label.toLowerCase())+'" data-remove-id="'+esc(x.id)+'">'+esc(x.label||x.id)+' ×</button>').join(""):'<em>None</em>')
@@ -732,7 +734,10 @@ async function openEditor(){
   document.body.classList.add("modal-open");
   try{
     const libs=await loadLibraries();
+    renderAssetProfiles(libs.assetProfiles);
     renderAnimationCatalog(libs.animations);
+    renderWeaponCatalog(libs.weapons,libs.weaponInventory,libs.weaponSpec);
+    renderMotionCatalog(libs.motion);
     renderAudioCatalog(libs.audio);
     renderAddonCatalog(libs.addons);
     renderRecipeSummary();
@@ -765,6 +770,19 @@ editorTabs.addEventListener("click",e=>{
   if(b)switchEditorTab(b.dataset.editorTab);
 });
 document.querySelector(".editor-body").addEventListener("click",e=>{
+  const profileButton=e.target.closest("[data-profile-id]");
+  if(profileButton&&editorRecipe){
+    editorRecipe.asset_profile=profileButton.dataset.profileId||"auto";
+    persistRecipe();
+    if(libraryCache){
+      renderAssetProfiles(libraryCache.assetProfiles);
+      renderMotionCatalog(libraryCache.motion);
+    }
+    renderRecipeSummary();
+    applyEditorFilter();
+    document.getElementById("packageStatus").textContent="Asset profile: "+editorRecipe.asset_profile;
+    return;
+  }
   const preview=e.target.closest(".audio-listen[data-audio-id]");
   if(preview){
     const hit=libraryIndex.get("audio:"+preview.dataset.audioId);
@@ -795,6 +813,13 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
       directory:item.directory||null,
       source_url:item.source_url||null,
       availability:item.availability||"local",
+      family:item.family||null,
+      families:item.families||null,
+      actions:item.actions||null,
+      profiles:item.profiles||null,
+      system:item.system||null,
+      params:item.params||null,
+      requires_components:item.requires_components||null,
       added_at:new Date().toISOString()
     };
     upsertSelection(kind,payload);
@@ -808,6 +833,10 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
       }
     }else if(kind==="mocap" && item.availability!=="local"){
       document.getElementById("packageStatus").textContent="Added to plan. External motion must be ingested/licensed before package build.";
+    }else if(kind==="weapon"){
+      document.getElementById("packageStatus").textContent="Weapon template added. HAYUYA will require family + mechanical-part compatibility before final apply.";
+    }else if(kind==="motion"){
+      document.getElementById("packageStatus").textContent="Motion FX added: "+item.label;
     }else{
       document.getElementById("packageStatus").textContent="Added: "+item.label;
     }
@@ -819,6 +848,8 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
     const all=[
       ["animation",editorRecipe.selected.animations],
       ["mocap",editorRecipe.selected.real_mocap],
+      ["weapon",editorRecipe.selected.weapon_animations],
+      ["motion",editorRecipe.selected.procedural_motion],
       ["audio",editorRecipe.selected.audio],
       ["addon",editorRecipe.selected.addons]
     ];
