@@ -125,6 +125,7 @@ async function load(){
 
 const modal=document.getElementById("viewerModal");
 const viewer=document.getElementById("modelViewer");
+const qualityViewer=document.getElementById("qualityModelViewer");
 const loading=document.getElementById("viewerLoading");
 const errorBox=document.getElementById("viewerError");
 const download=document.getElementById("viewerDownload");
@@ -180,6 +181,7 @@ async function loadPreviewMetadata(job){
       if(viewer.src!==previewUrl){
         loading.hidden=false;
         viewer.src=previewUrl;
+        if(qualityViewer)qualityViewer.src=previewUrl;
         download.href=previewUrl;
         download.download=`${job.jobId}-animated.glb`;
       }
@@ -270,6 +272,7 @@ function openViewer(job){
   playButton.textContent="Play animation";
   animationPlaying=false;
   viewer.src=url;
+  if(qualityViewer)qualityViewer.src=url;
   download.href=url;
   download.download=`${job.jobId}.glb`;
   modal.classList.add("open");
@@ -282,7 +285,9 @@ function closeViewer(){
   modal.setAttribute("aria-hidden","true");
   document.body.classList.remove("modal-open");
   try{viewer.pause();}catch(_){}
+  try{qualityViewer&&qualityViewer.pause();}catch(_){}
   viewer.removeAttribute("src");
+  if(qualityViewer)qualityViewer.removeAttribute("src");
   animationSelect.innerHTML="<option value=\"\">Static</option>";
   animationSelect.disabled=true;
   playButton.disabled=true;
@@ -307,6 +312,10 @@ viewer.addEventListener("load",()=>{
     pendingAnimationClip=null;
     animationSelect.value=preferred;
     viewer.animationName=preferred;
+    if(qualityViewer){
+      qualityViewer.animationName=preferred;
+      try{qualityViewer.play({repetitions:Infinity});}catch(_){}
+    }
     try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause animation";}
     catch(_){animationPlaying=false;playButton.textContent="Play animation";}
   }
@@ -325,20 +334,40 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&modal.classList.con
 
 animationSelect.addEventListener("change",()=>{
   const name=animationSelect.value;
-  if(!name){try{viewer.pause();}catch(_){} animationPlaying=false;playButton.textContent="Play animation";return;}
+  if(!name){
+    try{viewer.pause();}catch(_){}
+    try{qualityViewer&&qualityViewer.pause();}catch(_){}
+    animationPlaying=false;playButton.textContent="Play animation";return;
+  }
   viewer.animationName=name;
+  if(qualityViewer){
+    qualityViewer.animationName=name;
+    try{qualityViewer.play({repetitions:Infinity});}catch(_){}
+  }
   try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause animation";}catch(_){}
 });
 playButton.addEventListener("click",()=>{
   if(!animationSelect.value)return;
-  if(animationPlaying){try{viewer.pause();}catch(_){} animationPlaying=false;playButton.textContent="Play animation";}
-  else{try{viewer.play({repetitions:Infinity});}catch(_){} animationPlaying=true;playButton.textContent="Pause animation";}
+  if(animationPlaying){
+    try{viewer.pause();}catch(_){}
+    try{qualityViewer&&qualityViewer.pause();}catch(_){}
+    animationPlaying=false;playButton.textContent="Play animation";
+  }else{
+    try{viewer.play({repetitions:Infinity});}catch(_){}
+    try{qualityViewer&&qualityViewer.play({repetitions:Infinity});}catch(_){}
+    animationPlaying=true;playButton.textContent="Pause animation";
+  }
 });
 
 document.getElementById("viewerReset").addEventListener("click",()=>{
   viewer.cameraOrbit="auto auto auto";
   viewer.cameraTarget="auto auto auto";
   if(typeof viewer.jumpCameraToGoal==="function") viewer.jumpCameraToGoal();
+  if(qualityViewer){
+    qualityViewer.cameraOrbit="auto auto auto";
+    qualityViewer.cameraTarget="auto auto auto";
+    if(typeof qualityViewer.jumpCameraToGoal==="function")qualityViewer.jumpCameraToGoal();
+  }
 });
 document.getElementById("viewerRotate").addEventListener("click",e=>{
   if(viewer.hasAttribute("auto-rotate")){
