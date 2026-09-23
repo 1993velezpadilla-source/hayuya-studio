@@ -1,0 +1,32 @@
+name: HAYUYA Hub CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - hub.js
+      - hub.css
+      - .github/workflows/hub-ci.yml
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate JavaScript
+        run: node --check hub.js
+      - name: Validate critical viewer hooks
+        run: |
+          grep -q 'viewerReference' index.html
+          grep -q 'viewerQa' index.html
+          grep -q 'model-viewer' index.html
+          grep -q 'SOURCE READY' hub.js
+          grep -q 'quality_gate' hub.js
