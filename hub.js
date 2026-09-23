@@ -192,16 +192,19 @@ async function loadPreviewMetadata(job){
     if(ch){
       const facial=ch.facial||{};
       const secondary=ch.secondary_motion||{};
+      const deform=ch.deformation_qa||{};
       const chips=[
-        ["Rig",!!ch.rig_ready],["Animation",!!ch.animation_ready],["Jaw",!!facial.jaw],
-        ["Blink",!!(facial.blink_l&&facial.blink_r)],["Hair",!!secondary.hair_ready],["Cloth",!!secondary.cloth_ready]
+        ["Rig",!!ch.rig_ready],["Animation",!!ch.animation_ready],["Deform QA",deform.passed===true],
+        ["Jaw",!!facial.jaw],["Blink",!!(facial.blink_l&&facial.blink_r)],
+        ["Hair",!!secondary.hair_ready],["Cloth",!!secondary.cloth_ready]
       ];
       const clips=(ch.animation_clips||[]).map(x=>esc(x)).join(", ");
       const chipHtml=chips.map(pair=>"<span class=\"status-chip "+(pair[1]?"on":"off")+"\">"+esc(pair[0])+"</span>").join("");
       characterBox.className="character-card "+(ch.rig_ready?"pass":"pending");
       characterBox.innerHTML="<div class=\"character-status-row\">"+chipHtml+"</div>"
         +"<div class=\"character-meta\"><strong>"+esc(ch.skeleton_type||"hayuya_humanoid_v1")+"</strong></div>"
-        +"<div class=\"character-meta\">"+(clips?"Clips: "+clips:"No embedded clips yet.")+"</div>";
+        +"<div class=\"character-meta\">"+(clips?"Clips: "+clips:"No embedded clips yet.")+"</div>"
+        +(deform.action_count?"<div class=\"character-meta\">Animation QA: "+esc(deform.action_count)+" clips sampled</div>":"");
     }else{
       characterBox.className="character-card legacy";
       characterBox.innerHTML="<strong>STATIC / LEGACY</strong><span>Este GLB todavía no tiene metadata Character v2.</span>";
