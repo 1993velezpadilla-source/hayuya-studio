@@ -356,17 +356,36 @@ let activeAudioIndex=0;
 let activeAudioPoolLabel="";
 
 function recipeKey(jobId){return "hayuya_recipe_"+jobId;}
+function inferredAssetProfile(){
+  if(activeManifest&&activeManifest.asset_profile&&activeManifest.asset_profile!=="auto")return activeManifest.asset_profile;
+  if(activeManifest&&activeManifest.character)return "character.humanoid";
+  return "auto";
+}
+function normalizeRecipe(recipe){
+  recipe.schema=2;
+  recipe.asset_profile=recipe.asset_profile||inferredAssetProfile();
+  recipe.motion_profile=recipe.motion_profile||"auto";
+  recipe.selected=recipe.selected||{};
+  for(const key of ["animations","real_mocap","weapon_animations","procedural_motion","audio","addons"]){
+    if(!Array.isArray(recipe.selected[key]))recipe.selected[key]=[];
+  }
+  return recipe;
+}
 function emptyRecipe(job){
-  return {
-    schema:1,
+  return normalizeRecipe({
+    schema:2,
     job_id:job.jobId,
     title:job.title,
     owner:job.owner,
     model_path:"hayuya/models/"+job.jobId+"/model.glb",
+    asset_profile:inferredAssetProfile(),
+    motion_profile:"auto",
     skeleton_type:"hayuya_humanoid_v1",
     selected:{
       animations:[],
       real_mocap:[],
+      weapon_animations:[],
+      procedural_motion:[],
       audio:[],
       addons:[]
     },
@@ -377,14 +396,14 @@ function emptyRecipe(job){
       output_format:"zip"
     },
     updated_at:new Date().toISOString()
-  };
+  });
 }
 function loadRecipe(job){
   try{
     const saved=localStorage.getItem(recipeKey(job.jobId));
     if(saved){
       const parsed=JSON.parse(saved);
-      if(parsed && parsed.job_id===job.jobId)return parsed;
+      if(parsed && parsed.job_id===job.jobId)return normalizeRecipe(parsed);
     }
   }catch(_){}
   return emptyRecipe(job);
@@ -397,6 +416,8 @@ function persistRecipe(){
 function selectedBucket(kind){
   if(kind==="animation")return editorRecipe.selected.animations;
   if(kind==="mocap")return editorRecipe.selected.real_mocap;
+  if(kind==="weapon")return editorRecipe.selected.weapon_animations;
+  if(kind==="motion")return editorRecipe.selected.procedural_motion;
   if(kind==="audio")return editorRecipe.selected.audio;
   return editorRecipe.selected.addons;
 }
