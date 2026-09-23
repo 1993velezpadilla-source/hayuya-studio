@@ -141,7 +141,7 @@ module.exports=async function handler(req,res){
       asset_profile:assetProfile,
       weapon_family:weaponFamily,
       animation_requested:body.animation_requested!==false,
-      motion_profile:"auto",
+      motion_profile:"hayuya_auto",
       texture_quality:quality,
       portable_target:portable,
       gpu_vram:24,
