@@ -27,6 +27,11 @@ jobs:
         run: |
           grep -q 'viewerReference' index.html
           grep -q 'viewerQa' index.html
+          grep -q 'viewerCharacter' index.html
+          grep -q 'viewerAnimation' index.html
+          grep -q 'viewerPlay' index.html
           grep -q 'model-viewer' index.html
           grep -q 'SOURCE READY' hub.js
           grep -q 'quality_gate' hub.js
+          grep -q 'manifest.character' hub.js
+          grep -q 'availableAnimations' hub.js
