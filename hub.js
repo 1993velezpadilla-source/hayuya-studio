@@ -379,14 +379,20 @@ let activeAudioPoolLabel="";
 function recipeKey(jobId){return "hayuya_recipe_"+jobId;}
 function inferredAssetProfile(){
   if(activeManifest&&activeManifest.asset_profile&&activeManifest.asset_profile!=="auto")return activeManifest.asset_profile;
+  if(activeManifest&&activeManifest.asset&&activeManifest.asset.profile&&activeManifest.asset.profile!=="auto")return activeManifest.asset.profile;
   if(activeManifest&&activeManifest.character)return "character.humanoid";
   return "auto";
+}
+function inferredWeaponFamily(){
+  if(!activeManifest)return "";
+  const value=activeManifest.weapon_family||(activeManifest.asset&&activeManifest.asset.weapon_family)||"";
+  return value==="auto"?"":value;
 }
 function normalizeRecipe(recipe){
   recipe.schema=2;
   recipe.asset_profile=recipe.asset_profile||inferredAssetProfile();
   recipe.motion_profile=recipe.motion_profile||"auto";
-  recipe.weapon_family=recipe.weapon_family||"";
+  recipe.weapon_family=recipe.weapon_family||inferredWeaponFamily()||"";
   recipe.selected=recipe.selected||{};
   for(const key of ["animations","real_mocap","weapon_animations","procedural_motion","audio","addons"]){
     if(!Array.isArray(recipe.selected[key]))recipe.selected[key]=[];
@@ -402,7 +408,7 @@ function emptyRecipe(job){
     model_path:"hayuya/models/"+job.jobId+"/model.glb",
     asset_profile:inferredAssetProfile(),
     motion_profile:"auto",
-    weapon_family:"",
+    weapon_family:inferredWeaponFamily(),
     skeleton_type:"hayuya_humanoid_v1",
     selected:{
       animations:[],
@@ -648,23 +654,36 @@ function renderAssetProfiles(data){
   document.getElementById("assetProfileLibrary").innerHTML='<section class="library-section"><h3>Model Type</h3>'+autoCard+cards+'</section>'+weaponFamilies;
 }
 function renderWeaponCatalog(data,inventory,spec){
+  const selectedFamily=editorRecipe&&editorRecipe.weapon_family||"";
   const local=(inventory.assets||[]).map((asset,idx)=>{
     const id="local_weapon_"+String(asset.family_guess||"unknown")+"_"+idx;
+    const family=asset.family_guess||"unknown";
+    const familyMatch=!!selectedFamily && family===selectedFamily;
+    const blocked=!!selectedFamily && family!==selectedFamily;
     const item={
       id,
       label:(asset.source_file||"Animated weapon").replace(/\.(blend|fbx|glb)$/i,""),
       source:"quaternius-animated-guns",
       availability:"local_library",
-      family:asset.family_guess||"unknown",
+      family,
       actions:asset.actions||[],
-      one_tap_ready:false
+      one_tap_ready:familyMatch,
+      compatibility_passed:familyMatch
     };
     registerLibraryItem("weapon",item,{category:"local_templates",categoryLabel:"Local animated weapon templates"});
-    return '<article class="library-card" data-search="'+esc(searchableText(item.label,item.family,item.actions))+'" data-ready="0">'
-      +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong><span class="lib-badge local">LOCAL TEMPLATE</span></div>'
+    const badge=familyMatch
+      ? '<span class="lib-badge local">FAMILY MATCH</span>'
+      : blocked
+        ? '<span class="lib-badge paid">BLOCKED</span>'
+        : '<span class="lib-badge review">CHOOSE FAMILY</span>';
+    const button=familyMatch
+      ? '<button data-library-kind="weapon" data-library-id="'+esc(id)+'" data-default-label="One tap apply">One tap apply</button>'
+      : '<button disabled>'+(blocked?"Wrong mechanism":"Choose firearm family first")+'</button>';
+    return '<article class="library-card" data-search="'+esc(searchableText(item.label,item.family,item.actions))+'" data-ready="'+(familyMatch?"1":"0")+'">'
+      +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong>'+badge+'</div>'
       +'<div class="library-meta">'+esc(item.family)+' · '+esc((item.actions||[]).join(", "))+'</div>'
-      +'<div class="library-note">Mechanical template. HAYUYA compatibility gate must match family + moving parts before retarget.</div>'
-      +'<div class="library-card-actions"><button data-library-kind="weapon" data-library-id="'+esc(id)+'" data-default-label="Add template">Add template</button></div></article>';
+      +'<div class="library-note">Family match is only the first gate; final package also verifies the generated model\'s moving components before GAME READY.</div>'
+      +'<div class="library-card-actions">'+button+'</div></article>';
   }).join("");
 
   const sources=(data.groups||[]).map(group=>{
@@ -873,6 +892,7 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
       system:item.system||null,
       params:item.params||null,
       requires_components:item.requires_components||null,
+      compatibility_passed:!!item.compatibility_passed,
       added_at:new Date().toISOString()
     };
     upsertSelection(kind,payload);
@@ -887,7 +907,14 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
     }else if(kind==="mocap" && item.availability!=="local"){
       document.getElementById("packageStatus").textContent="Added to plan. External motion must be ingested/licensed before package build.";
     }else if(kind==="weapon"){
-      document.getElementById("packageStatus").textContent="Weapon template added. HAYUYA will require family + mechanical-part compatibility before final apply.";
+      if(editorRecipe.weapon_family && item.family && item.family!==editorRecipe.weapon_family){
+        removeSelection(kind,id);
+        document.getElementById("packageStatus").textContent="BLOCKED: "+item.family+" motion cannot be applied to "+editorRecipe.weapon_family+".";
+        return;
+      }
+      document.getElementById("packageStatus").textContent=item.compatibility_passed
+        ?"Family matched. Mechanical component QA remains required before GAME READY."
+        :"Weapon template added to plan; compatibility is not proven yet.";
     }else if(kind==="motion"){
       document.getElementById("packageStatus").textContent="Motion FX added: "+item.label;
     }else{
