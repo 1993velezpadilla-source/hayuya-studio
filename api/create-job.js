@@ -55,7 +55,7 @@ module.exports=async function handler(req,res){
     res.setHeader("Allow","POST");
     return res.status(405).json({error:"POST only"});
   }
-  const token=process.env.HAYUYA_GITHUB_TOKEN||"";
+  const token=process.env.HAYUYA_GITHUB_TOKEN||process.env.GITHUB_TOKEN||process.env.GH_TOKEN||"";
   if(!token)return res.status(503).json({error:"HAYUYA GitHub writer is not configured."});
 
   const requiredPin=process.env.HAYUYA_EDITOR_PIN||"";
