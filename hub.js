@@ -598,7 +598,7 @@ async function fetchJsonOptional(url,fallback){
 }
 async function loadLibraries(){
   if(libraryCache)return libraryCache;
-  const [animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,weaponSpec,autoMotion,researchSpec]=await Promise.all([
+  const [animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,freeWeaponInventory,weaponSpec,autoMotion,researchSpec]=await Promise.all([
     fetchJson(repoFileUrl("hayuya/library/zombie_animations.json")),
     fetchJson(repoFileUrl("hayuya/library/zombie_audio.json")),
     fetchJson(repoFileUrl("hayuya/library/character_addons.json")),
@@ -606,11 +606,12 @@ async function loadLibraries(){
     fetchJson(repoFileUrl("hayuya/library/weapon_animations.json")),
     fetchJson(repoFileUrl("hayuya/library/procedural_motion.json")),
     fetchJsonOptional(repoFileUrl("hayuya/weapon_library/quaternius-animated-guns/inventory.json"),{assets:[]}),
+    fetchJsonOptional(repoFileUrl("hayuya/weapon_library/free-source-previews/inventory.json"),{assets:[]}),
     fetchJson(repoFileUrl("hayuya/standards/hayuya_weapon_animation_v1.json")),
     fetchJson(repoFileUrl("hayuya/standards/hayuya_auto_motion_v1.json")),
     fetchJson(repoFileUrl("hayuya/standards/hayuya_research_sources_v1.json"))
   ]);
-  libraryCache={animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,weaponSpec,autoMotion,researchSpec};
+  libraryCache={animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,freeWeaponInventory,weaponSpec,autoMotion,researchSpec};
   return libraryCache;
 }
 function animationBankFor(item){
@@ -643,6 +644,7 @@ function availabilityBadge(item){
   const a=item.availability||"local";
   if(a==="local")return '<span class="lib-badge local">LOCAL / ONE TAP</span>';
   if(a==="local_library")return '<span class="lib-badge local">LOCAL LIBRARY</span>';
+  if(a==="local_archive")return '<span class="lib-badge local">LOCAL SOURCE</span>';
   if(a==="local_mapping_pending")return '<span class="lib-badge review">LOCAL / RETARGET</span>';
   if(a==="external_download_required")return '<span class="lib-badge external">FREE / EXTERNAL</span>';
   if(a==="external_license_review")return '<span class="lib-badge review">LICENSE REVIEW</span>';
@@ -835,7 +837,7 @@ function renderAssetProfiles(data){
   }
   document.getElementById("assetProfileLibrary").innerHTML='<section class="library-section"><h3>Model Type</h3>'+autoCard+cards+'</section>'+weaponFamilies;
 }
-function renderWeaponCatalog(data,inventory,spec){
+function renderWeaponCatalog(data,inventory,spec,freeInventory){
   const selectedFamily=editorRecipe&&editorRecipe.weapon_family||"";
   const local=(inventory.assets||[]).map((asset,idx)=>{
     const id="local_weapon_"+String(asset.family_guess||"unknown")+"_"+idx;
@@ -869,6 +871,32 @@ function renderWeaponCatalog(data,inventory,spec){
       +'<div class="library-card-actions">'+button+'</div></article>';
   }).join("");
 
+  const freePreviews=((freeInventory&&freeInventory.assets)||[]).map(asset=>{
+    const id="free_preview_"+asset.id;
+    const family=asset.family_guess||"unknown";
+    const familyMatch=!!selectedFamily&&family===selectedFamily;
+    const actions=asset.actions||[];
+    const item={
+      id,
+      label:asset.label||asset.id,
+      source:asset.source_pack||"free-source",
+      availability:"local",
+      family,
+      actions,
+      preview_model:asset.preview_model,
+      family_compatible:familyMatch,
+      compatibility_passed:false
+    };
+    registerLibraryItem("weapon",item,{category:"free_local_previews",categoryLabel:"Free local source previews"});
+    return '<article class="library-card" data-search="'+esc(searchableText(item.label,item.family,item.actions,item.source))+'" data-ready="1">'
+      +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong><span class="lib-badge local">LOCAL PREVIEW</span></div>'
+      +'<div class="library-meta">'+esc(item.family)+' · '+esc(item.source)+(actions.length?' · '+esc(actions.join(", ")):"")+'</div>'
+      +'<div class="library-card-actions">'
+      +'<button class="animation-preview-button" data-weapon-preview-model="'+esc(item.preview_model)+'" data-weapon-preview-id="'+esc(id)+'">▶ Preview model</button>'
+      +(familyMatch?'<button data-library-kind="weapon" data-library-id="'+esc(id)+'" data-default-label="Add source">Add source</button>':"")
+      +'</div></article>';
+  }).join("");
+
   const sources=(data.groups||[]).map(group=>{
     const items=(group.items||[]).map(item=>{
       registerLibraryItem("weapon",item,{category:group.id,categoryLabel:group.label});
@@ -888,6 +916,7 @@ function renderWeaponCatalog(data,inventory,spec){
   document.getElementById("weaponAnimationLibrary").innerHTML=
     '<section class="library-section"><h3>Compatibility Families</h3><div class="library-note-block">HAYUYA blocks incompatible mechanisms automatically.<div class="character-status-row" style="margin-top:8px">'+families+'</div></div></section>'
     +'<section class="library-section"><h3>Local Animated Templates</h3>'+(local||'<div class="library-empty">Weapon library ingest is still running.</div>')+'</section>'
+    +'<section class="library-section"><h3>Downloaded Free Source Previews</h3>'+(freePreviews||'<div class="library-empty">Free source preview build is still running.</div>')+'</section>'
     +sources;
 }
 function renderMotionCatalog(data){
@@ -977,7 +1006,7 @@ async function openEditor(){
     renderAssetProfiles(libs.assetProfiles);
     renderHayuyaAuto(libs.autoMotion,libs.researchSpec);
     renderAnimationCatalog(libs.animations);
-    renderWeaponCatalog(libs.weapons,libs.weaponInventory,libs.weaponSpec);
+    renderWeaponCatalog(libs.weapons,libs.weaponInventory,libs.weaponSpec,libs.freeWeaponInventory);
     renderMotionCatalog(libs.motion);
     renderAudioCatalog(libs.audio);
     renderAddonCatalog(libs.addons);
@@ -1032,7 +1061,7 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
     persistRecipe();
     if(libraryCache){
       renderAssetProfiles(libraryCache.assetProfiles);
-      renderWeaponCatalog(libraryCache.weapons,libraryCache.weaponInventory,libraryCache.weaponSpec);
+      renderWeaponCatalog(libraryCache.weapons,libraryCache.weaponInventory,libraryCache.weaponSpec,libraryCache.freeWeaponInventory);
     }
     renderRecipeSummary();
     applyEditorFilter();
@@ -1052,6 +1081,14 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
     renderRecipeSummary();
     applyEditorFilter();
     document.getElementById("packageStatus").textContent="Asset profile: "+editorRecipe.asset_profile;
+    return;
+  }
+  const weaponPreview=e.target.closest("[data-weapon-preview-model]");
+  if(weaponPreview){
+    editorPendingAnimationClip=null;
+    editorPendingAutoFirst=true;
+    setEditorPreviewStatus("Loading weapon preview…");
+    editorViewer.src=repoFileUrl(weaponPreview.dataset.weaponPreviewModel);
     return;
   }
   const animationPreview=e.target.closest("[data-animation-preview-id]");
