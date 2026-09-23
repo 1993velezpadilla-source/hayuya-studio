@@ -26,6 +26,7 @@ jobs:
         run: |
           node --check hub.js
           node --check api/build-package.js
+          node --check api/create-job.js
       - name: Validate critical viewer hooks
         run: |
           grep -q 'viewerReference' index.html
@@ -43,6 +44,11 @@ jobs:
           grep -q 'audioLibrary' index.html
           grep -q 'addonLibrary' index.html
           grep -q 'build-package' hub.js
+          grep -q 'creatorModal' index.html
+          grep -q 'createAssetProfile' index.html
+          grep -q 'create-job' hub.js
+          grep -q 'weaponAnimationLibrary' index.html
+          grep -q 'motionLibrary' index.html
           grep -q 'editorSearch' index.html
           grep -q 'editorOnlyReady' index.html
           grep -q 'audioPrev' index.html
