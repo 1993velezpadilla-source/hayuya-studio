@@ -391,7 +391,7 @@ function inferredWeaponFamily(){
 function normalizeRecipe(recipe){
   recipe.schema=2;
   recipe.asset_profile=recipe.asset_profile||inferredAssetProfile();
-  recipe.motion_profile=recipe.motion_profile||"auto";
+  recipe.motion_profile=recipe.motion_profile||"hayuya_auto";
   recipe.weapon_family=recipe.weapon_family||inferredWeaponFamily()||"";
   recipe.selected=recipe.selected||{};
   for(const key of ["animations","real_mocap","weapon_animations","procedural_motion","audio","addons"]){
@@ -407,7 +407,7 @@ function emptyRecipe(job){
     owner:job.owner,
     model_path:"hayuya/models/"+job.jobId+"/model.glb",
     asset_profile:inferredAssetProfile(),
-    motion_profile:"auto",
+    motion_profile:"hayuya_auto",
     weapon_family:inferredWeaponFamily(),
     skeleton_type:"hayuya_humanoid_v1",
     selected:{
@@ -483,7 +483,7 @@ async function fetchJsonOptional(url,fallback){
 }
 async function loadLibraries(){
   if(libraryCache)return libraryCache;
-  const [animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,weaponSpec]=await Promise.all([
+  const [animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,weaponSpec,autoMotion,researchSpec]=await Promise.all([
     fetchJson(repoFileUrl("hayuya/library/zombie_animations.json")),
     fetchJson(repoFileUrl("hayuya/library/zombie_audio.json")),
     fetchJson(repoFileUrl("hayuya/library/character_addons.json")),
@@ -491,9 +491,11 @@ async function loadLibraries(){
     fetchJson(repoFileUrl("hayuya/library/weapon_animations.json")),
     fetchJson(repoFileUrl("hayuya/library/procedural_motion.json")),
     fetchJsonOptional(repoFileUrl("hayuya/weapon_library/quaternius-animated-guns/inventory.json"),{assets:[]}),
-    fetchJson(repoFileUrl("hayuya/standards/hayuya_weapon_animation_v1.json"))
+    fetchJson(repoFileUrl("hayuya/standards/hayuya_weapon_animation_v1.json")),
+    fetchJson(repoFileUrl("hayuya/standards/hayuya_auto_motion_v1.json")),
+    fetchJson(repoFileUrl("hayuya/standards/hayuya_research_sources_v1.json"))
   ]);
-  libraryCache={animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,weaponSpec};
+  libraryCache={animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,weaponSpec,autoMotion,researchSpec};
   return libraryCache;
 }
 function animationBankFor(item){
@@ -619,6 +621,37 @@ function renderAnimationCatalog(data){
     +'<section class="library-section"><h3>CC0 Expansion</h3><div class="library-note-block">Free expansion packs selected for ingestion into the one-tap library.</div></section>'
     +renderGroup(cc0,"animation");
   document.getElementById("mocapLibrary").innerHTML=renderGroup(mocap,"mocap");
+}
+function renderHayuyaAuto(spec,research){
+  const enabled=editorRecipe&&editorRecipe.motion_profile==="hayuya_auto";
+  const manifestPlan=activeManifest&&(activeManifest.auto_motion||activeManifest.hayuya_auto)||null;
+  const evidence=(spec.evidence_priority||[]).map(x=>'<span class="status-chip">'+esc(x.replaceAll("_"," "))+'</span>').join("");
+  const profile=editorRecipe&&editorRecipe.asset_profile||inferredAssetProfile()||"auto";
+  const currentFamily=editorRecipe&&editorRecipe.weapon_family||inferredWeaponFamily()||"auto";
+  let planText="HAYUYA will classify the asset, inspect structure and choose profile-compatible motion.";
+  let planStatus=enabled?"AUTO ON":"MANUAL";
+  if(manifestPlan){
+    planStatus=String(manifestPlan.status||planStatus).toUpperCase();
+    planText="Motion system: "+String(manifestPlan.motion_system||"auto")
+      +(manifestPlan.weapon_family&&manifestPlan.weapon_family!=="auto"?" · "+manifestPlan.weapon_family:"")
+      +(manifestPlan.preview_set&&manifestPlan.preview_set.length?" · Preview: "+manifestPlan.preview_set.join(", "):"");
+  }else if(profile==="weapon.firearm"){
+    planText="Firearm family: "+currentFamily+". If ambiguous, HAYUYA researches identity/mechanism online, then requires model-part proof before GAME READY.";
+  }
+  document.getElementById("hayuyaAutoPanel").innerHTML=
+    '<section class="library-section"><h3>Auto Motion Brain</h3>'
+    +'<article class="library-card profile-card '+(enabled?"profile-selected":"")+'" data-search="hayuya auto automatic research self evaluate" data-ready="1">'
+    +'<div class="library-card-top"><strong>HAYUYA Auto</strong><span class="lib-badge '+(enabled?"local":"review")+'">'+esc(planStatus)+'</span></div>'
+    +'<div class="library-meta">'+esc(planText)+'</div>'
+    +'<div class="library-note">Internet evidence can help identify a real mechanism, but detected model structure wins. Weak/contradictory evidence stays unapproved until you confirm it.</div>'
+    +'<div class="library-card-actions">'
+    +'<button data-motion-mode="hayuya_auto">'+(enabled?"Selected ✓":"Use HAYUYA Auto")+'</button>'
+    +'<button data-motion-mode="manual">'+(!enabled?"Selected ✓":"Manual override")+'</button>'
+    +'</div></article></section>'
+    +'<section class="library-section"><h3>Evidence Priority</h3><div class="library-note-block"><div class="character-status-row">'+evidence+'</div></div></section>'
+    +'<section class="library-section"><h3>Online Research</h3><div class="library-note-block">'
+    +esc((research.online_adapters||[]).map(x=>x.id+" · "+x.role).join(" · "))
+    +'</div></section>';
 }
 function renderAssetProfiles(data){
   const current=editorRecipe&&editorRecipe.asset_profile||"auto";
@@ -792,6 +825,7 @@ async function openEditor(){
   try{
     const libs=await loadLibraries();
     renderAssetProfiles(libs.assetProfiles);
+    renderHayuyaAuto(libs.autoMotion,libs.researchSpec);
     renderAnimationCatalog(libs.animations);
     renderWeaponCatalog(libs.weapons,libs.weaponInventory,libs.weaponSpec);
     renderMotionCatalog(libs.motion);
@@ -827,6 +861,17 @@ editorTabs.addEventListener("click",e=>{
   if(b)switchEditorTab(b.dataset.editorTab);
 });
 document.querySelector(".editor-body").addEventListener("click",e=>{
+  const motionButton=e.target.closest("[data-motion-mode]");
+  if(motionButton&&editorRecipe){
+    editorRecipe.motion_profile=motionButton.dataset.motionMode==="manual"?"manual":"hayuya_auto";
+    persistRecipe();
+    if(libraryCache)renderHayuyaAuto(libraryCache.autoMotion,libraryCache.researchSpec);
+    renderRecipeSummary();
+    document.getElementById("packageStatus").textContent=editorRecipe.motion_profile==="hayuya_auto"
+      ?"HAYUYA Auto selected. It will research/inspect, generate a motion plan and self-evaluate before GAME READY."
+      :"Manual motion override selected.";
+    return;
+  }
   const familyButton=e.target.closest("[data-weapon-family]");
   if(familyButton&&editorRecipe){
     editorRecipe.asset_profile="weapon.firearm";
