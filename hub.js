@@ -1,7 +1,8 @@
 const REPO="1993velezpadilla-source/config-old-3";
 const WORKFLOW="hayuya-queue.yml";
 const BRANCH="art/hayuya-monster-v1";
-const API=`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?branch=${encodeURIComponent(BRANCH)}&per_page=40`;
+const ACTIONS_API=`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?branch=${encodeURIComponent(BRANCH)}&per_page=40`;
+const HUB_API=`https://api.github.com/repos/${REPO}/issues/55/comments?per_page=100`;
 
 let jobs=[];
 let activeFilter="all";
@@ -18,6 +19,20 @@ function stateOf(run){
   if(run.status==="completed"&&run.conclusion==="success") return "done";
   if(run.status==="completed") return "failed";
   return "waiting";
+}
+function parseHubComment(c){
+  const body=c.body||"";
+  const m=body.match(/(?:🟡|🟢|✅|❌)?\s*\*\*(WAITING|RUNNING|DONE|FAILED)\*\*\s*—\s*\*\*(.+?)\*\*\s*\/\s*`([A-Za-z0-9._-]+)`\s*—\s*([^\n]+)/i);
+  if(!m) return null;
+  return {
+    state:m[1].toLowerCase(),
+    owner:m[2].trim(),
+    jobId:m[3].trim(),
+    title:m[4].trim(),
+    url:c.html_url||`https://github.com/${REPO}/issues/55`,
+    runNumber:"hub",
+    createdAt:c.updated_at||c.created_at||new Date().toISOString()
+  };
 }
 function age(iso){
   const sec=Math.max(0,(Date.now()-new Date(iso).getTime())/1000);
@@ -45,24 +60,42 @@ function render(){
         <span class="badge ${j.state}">${j.state.toUpperCase()}</span>
       </div>
       <div class="meta">
-        <span>Action #${j.runNumber}</span>
+        <span>${j.runNumber==="hub"?"HAYUYA Hub":"Action #"+j.runNumber}</span>
         <span>${age(j.createdAt)}</span>
       </div>
     </a>`).join(""):`<div class="empty">No hay trabajos en esta vista.</div>`;
+}
+async function fetchJson(url){
+  const res=await fetch(url,{headers:{"Accept":"application/vnd.github+json"},cache:"no-store"});
+  if(!res.ok) throw new Error(`GitHub API ${res.status}`);
+  return res.json();
 }
 async function load(){
   const btn=document.getElementById("refresh");
   btn.disabled=true;
   try{
-    const res=await fetch(API,{headers:{"Accept":"application/vnd.github+json"},cache:"no-store"});
-    if(!res.ok) throw new Error(`GitHub API ${res.status}`);
-    const data=await res.json();
-    jobs=(data.workflow_runs||[])
-      .filter(r=>(r.event==="push"||r.event==="workflow_dispatch") && /HAYUYA_JOB/i.test(r.display_title||""))
-      .map(r=>{
-        const meta=parseTitle(r);
-        return {...meta,state:stateOf(r),url:r.html_url,runNumber:r.run_number,createdAt:r.created_at};
+    const [actionResult,hubResult]=await Promise.allSettled([fetchJson(ACTIONS_API),fetchJson(HUB_API)]);
+    const byId=new Map();
+
+    if(actionResult.status==="fulfilled"){
+      (actionResult.value.workflow_runs||[])
+        .filter(r=>(r.event==="push"||r.event==="workflow_dispatch") && /HAYUYA_JOB/i.test(r.display_title||""))
+        .map(r=>{
+          const meta=parseTitle(r);
+          return {...meta,state:stateOf(r),url:r.html_url,runNumber:r.run_number,createdAt:r.updated_at||r.created_at};
+        })
+        .forEach(j=>byId.set(j.jobId,j));
+    }
+
+    if(hubResult.status==="fulfilled"){
+      (hubResult.value||[]).map(parseHubComment).filter(Boolean).forEach(j=>{
+        const old=byId.get(j.jobId);
+        if(!old || new Date(j.createdAt)>=new Date(old.createdAt)) byId.set(j.jobId,j);
       });
+    }
+
+    if(actionResult.status==="rejected" && hubResult.status==="rejected") throw actionResult.reason;
+    jobs=[...byId.values()].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
     document.getElementById("updated").textContent="Updated "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
     render();
   }catch(err){
@@ -77,4 +110,4 @@ document.getElementById("filters").addEventListener("click",e=>{
   render();
 });
 load();
-setInterval(load,120000);
+setInterval(load,30000);
