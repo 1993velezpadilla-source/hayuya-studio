@@ -3,7 +3,8 @@ const WORKFLOW="hayuya-queue.yml";
 const BRANCH="art/hayuya-monster-v1";
 const ACTIONS_API=`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?branch=${encodeURIComponent(BRANCH)}&per_page=40`;
 const HUB_API=`https://api.github.com/repos/${REPO}/issues/55/comments?per_page=100`;
-const MODEL_ROOT=`https://raw.githubusercontent.com/${REPO}/refs/heads/${BRANCH}/hayuya/models`;
+const RAW_ROOT=`https://raw.githubusercontent.com/${REPO}/refs/heads/${BRANCH}`;
+const MODEL_ROOT=`${RAW_ROOT}/hayuya/models`;
 
 let jobs=[];
 let activeFilter="all";
@@ -24,11 +25,11 @@ function stateOf(run){
 }
 function parseHubComment(c){
   const body=c.body||"";
-  const m=body.match(/(?:🟡|🟢|✅|❌)?\s*\*\*(WAITING|RUNNING|DONE|FAILED)\*\*\s*—\s*\*\*(.+?)\*\*\s*\/\s*`([A-Za-z0-9._-]+)`\s*—\s*([^\n]+)/i);
+  const m=body.match(/(?:🟡|🟢|✅|❌|🧪)?\s*\*\*(WAITING|RUNNING|SOURCE READY|DONE|FAILED)\*\*\s*—\s*\*\*(.+?)\*\*\s*\/\s*`([A-Za-z0-9._-]+)`\s*—\s*([^\n]+)/i);
   if(!m) return null;
   const reasonMatch=body.match(/\n\s*Reason:\s*([^\n]+)/i);
   return {
-    state:m[1].toLowerCase(),
+    state:m[1].toLowerCase()==="source ready"?"ready":m[1].toLowerCase(),
     owner:m[2].trim(),
     jobId:m[3].trim(),
     title:m[4].trim(),
@@ -49,10 +50,19 @@ function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&l
 function modelUrlFor(job){
   return `${MODEL_ROOT}/${encodeURIComponent(job.jobId)}/model.glb`;
 }
+function manifestUrlFor(job){
+  return `${MODEL_ROOT}/${encodeURIComponent(job.jobId)}/manifest.json`;
+}
+function requestUrlFor(job){
+  return `${RAW_ROOT}/hayuya/jobs/requests/${encodeURIComponent(job.jobId)}.json`;
+}
+function repoFileUrl(path){
+  return `${RAW_ROOT}/${String(path||"").replace(/^\/+/, "")}`;
+}
 function render(){
   const list=document.getElementById("jobs");
-  const counts={running:0,waiting:0,done:0,failed:0};
-  jobs.forEach(j=>counts[j.state]++);
+  const counts={running:0,waiting:0,ready:0,done:0,failed:0};
+  jobs.forEach(j=>{if(Object.prototype.hasOwnProperty.call(counts,j.state))counts[j.state]++;});
   Object.keys(counts).forEach(k=>document.getElementById(k+"Count").textContent=counts[k]);
 
   const visible=jobs.filter(j=>activeFilter==="all"||j.state===activeFilter);
@@ -69,7 +79,7 @@ function render(){
       ${j.reason?`<div class="job-reason">${esc(j.reason)}</div>`:""}
       <div class="meta">
         <span>${j.runNumber==="hub"?"HAYUYA Hub":"Action #"+j.runNumber}</span>
-        <span>${j.state==="done"?"Tap → 3D Preview":age(j.createdAt)}</span>
+        <span>${j.state==="done"?"Tap → 3D Preview":j.state==="ready"?"Source verified":age(j.createdAt)}</span>
       </div>
     </button>`).join(""):`<div class="empty">No hay trabajos en esta vista.</div>`;
 }
@@ -117,6 +127,52 @@ const loading=document.getElementById("viewerLoading");
 const errorBox=document.getElementById("viewerError");
 const download=document.getElementById("viewerDownload");
 
+async function loadPreviewMetadata(job){
+  const refImg=document.getElementById("viewerReference");
+  const refEmpty=document.getElementById("viewerReferenceEmpty");
+  const qa=document.getElementById("viewerQa");
+  refImg.hidden=true;
+  refImg.removeAttribute("src");
+  refEmpty.hidden=false;
+  refEmpty.textContent="Buscando referencia…";
+  qa.className="qa-card";
+  qa.textContent="Leyendo QA…";
+
+  try{
+    const request=await fetchJson(requestUrlFor(job));
+    const input=request.geometry_input||"";
+    if(input && !request.source_repo){
+      refImg.onload=()=>{refImg.hidden=false;refEmpty.hidden=true;};
+      refImg.onerror=()=>{refImg.hidden=true;refEmpty.hidden=false;refEmpty.textContent="Referencia no disponible.";};
+      refImg.src=repoFileUrl(input);
+    }else{
+      refEmpty.textContent=input?"Referencia externa.":"Sin referencia registrada.";
+    }
+  }catch(_){
+    refEmpty.textContent="Referencia no disponible.";
+  }
+
+  try{
+    const manifest=await fetchJson(manifestUrlFor(job));
+    const gate=manifest.quality_gate;
+    if(gate && gate.passed===true){
+      qa.className="qa-card pass";
+      const faces=Number(gate.faces||0).toLocaleString();
+      const comps=Number(gate.components||0).toLocaleString();
+      qa.innerHTML=`<strong>QA PASS</strong><span>${faces} faces · ${comps} components</span><span>Degenerate ${Number(gate.degenerate_ratio||0).toFixed(4)}</span>`;
+    }else if(gate && gate.passed===false){
+      qa.className="qa-card fail";
+      qa.innerHTML=`<strong>QA REJECTED</strong><span>${esc((gate.reasons||[]).join(" · "))}</span>`;
+    }else{
+      qa.className="qa-card legacy";
+      qa.innerHTML="<strong>LEGACY MODEL</strong><span>Creado antes del nuevo Quality Gate.</span>";
+    }
+  }catch(_){
+    qa.className="qa-card legacy";
+    qa.innerHTML="<strong>QA INFO N/A</strong><span>No hay manifest del gate para este modelo.</span>";
+  }
+}
+
 function openViewer(job){
   if(job.state!=="done") return;
   activeJob=job;
@@ -132,12 +188,16 @@ function openViewer(job){
   modal.classList.add("open");
   modal.setAttribute("aria-hidden","false");
   document.body.classList.add("modal-open");
+  loadPreviewMetadata(job);
 }
 function closeViewer(){
   modal.classList.remove("open");
   modal.setAttribute("aria-hidden","true");
   document.body.classList.remove("modal-open");
   viewer.removeAttribute("src");
+  const refImg=document.getElementById("viewerReference");
+  refImg.hidden=true;
+  refImg.removeAttribute("src");
   activeJob=null;
 }
 viewer.addEventListener("load",()=>{loading.hidden=true;errorBox.hidden=true;});
