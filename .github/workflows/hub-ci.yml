@@ -49,3 +49,10 @@ jobs:
           grep -q 'audioNext' index.html
           grep -q 'animationBankFor' hub.js
           grep -q 'playOrSwitchAnimation' hub.js
+          grep -q 'assetProfileLibrary' index.html
+          grep -q 'weaponAnimationLibrary' index.html
+          grep -q 'motionLibrary' index.html
+          grep -q 'renderAssetProfiles' hub.js
+          grep -q 'renderWeaponCatalog' hub.js
+          grep -q 'renderMotionCatalog' hub.js
+          grep -q 'weapon_family' hub.js
