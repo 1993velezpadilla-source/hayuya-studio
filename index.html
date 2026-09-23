@@ -195,6 +195,7 @@
 
       <nav class="editor-tabs" id="editorTabs">
         <button class="active" data-editor-tab="asset">Asset Setup</button>
+        <button data-editor-tab="auto">HAYUYA Auto</button>
         <button data-editor-tab="zombie">Zombie Animations</button>
         <button data-editor-tab="mocap">Real Mocap</button>
         <button data-editor-tab="weapon">Weapon Animations</button>
@@ -213,6 +214,10 @@
         <div class="editor-panel active" data-editor-panel="asset">
           <div class="editor-intro">Choose what this model really is. HAYUYA changes rigging, motion, QA and export rules instead of forcing every object through the same character pipeline.</div>
           <div id="assetProfileLibrary" class="library-grid"></div>
+        </div>
+        <div class="editor-panel" data-editor-panel="auto">
+          <div class="editor-intro">HAYUYA Auto lets the model reason about what the asset is, inspect its structure, research the real mechanism when needed, choose the right motion system, build a safe motion plan and self-evaluate it. You can always replace the result manually.</div>
+          <div id="hayuyaAutoPanel" class="library-grid"></div>
         </div>
         <div class="editor-panel" data-editor-panel="zombie">
           <div class="editor-intro">Walking, chase, attacks, crawlers, hits, deaths, idles and transitions — organized by role. One tap adds the motion to this character recipe.</div>
