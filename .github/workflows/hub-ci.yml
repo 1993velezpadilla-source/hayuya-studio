@@ -43,3 +43,9 @@ jobs:
           grep -q 'audioLibrary' index.html
           grep -q 'addonLibrary' index.html
           grep -q 'build-package' hub.js
+          grep -q 'editorSearch' index.html
+          grep -q 'editorOnlyReady' index.html
+          grep -q 'audioPrev' index.html
+          grep -q 'audioNext' index.html
+          grep -q 'animationBankFor' hub.js
+          grep -q 'playOrSwitchAnimation' hub.js
