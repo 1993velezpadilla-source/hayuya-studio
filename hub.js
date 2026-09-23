@@ -365,6 +365,7 @@ function normalizeRecipe(recipe){
   recipe.schema=2;
   recipe.asset_profile=recipe.asset_profile||inferredAssetProfile();
   recipe.motion_profile=recipe.motion_profile||"auto";
+  recipe.weapon_family=recipe.weapon_family||"";
   recipe.selected=recipe.selected||{};
   for(const key of ["animations","real_mocap","weapon_animations","procedural_motion","audio","addons"]){
     if(!Array.isArray(recipe.selected[key]))recipe.selected[key]=[];
@@ -380,6 +381,7 @@ function emptyRecipe(job){
     model_path:"hayuya/models/"+job.jobId+"/model.glb",
     asset_profile:inferredAssetProfile(),
     motion_profile:"auto",
+    weapon_family:"",
     skeleton_type:"hayuya_humanoid_v1",
     selected:{
       animations:[],
@@ -608,7 +610,21 @@ function renderAssetProfiles(data){
       +'<div class="library-meta">QA: '+esc(qa)+'</div>'
       +'<div class="library-card-actions"><button data-profile-id="'+esc(p.id)+'">'+(selected?"Selected ✓":"Use profile")+'</button></div></article>';
   }).join("");
-  document.getElementById("assetProfileLibrary").innerHTML='<section class="library-section"><h3>Model Type</h3>'+autoCard+cards+'</section>';
+  let weaponFamilies="";
+  if(current==="weapon.firearm" && libraryCache && libraryCache.weaponSpec){
+    const selectedFamily=editorRecipe.weapon_family||"";
+    weaponFamilies='<section class="library-section"><h3>Firearm Family</h3>'
+      +Object.entries(libraryCache.weaponSpec.families||{}).map(([id,v])=>{
+        const on=selectedFamily===id;
+        const desc=(v.allowed_events||[]).join(" · ");
+        return '<article class="library-card '+(on?"profile-selected":"")+'" data-search="'+esc(searchableText(id,v.aliases,v.allowed_events))+'" data-ready="1">'
+          +'<div class="library-card-top"><strong>'+esc(id.replaceAll("_"," "))+'</strong><span class="lib-badge '+(on?"local":"")+'">'+(on?"SELECTED":"MECHANISM")+'</span></div>'
+          +'<div class="library-meta">'+esc(desc)+'</div>'
+          +'<div class="library-card-actions"><button data-weapon-family="'+esc(id)+'">'+(on?"Selected ✓":"Use family")+'</button></div></article>';
+      }).join("")
+      +'</section>';
+  }
+  document.getElementById("assetProfileLibrary").innerHTML='<section class="library-section"><h3>Model Type</h3>'+autoCard+cards+'</section>'+weaponFamilies;
 }
 function renderWeaponCatalog(data,inventory,spec){
   const local=(inventory.assets||[]).map((asset,idx)=>{
@@ -717,7 +733,7 @@ function renderRecipeSummary(){
     ["Add-ons",s.addons]
   ];
   document.getElementById("recipeSummary").innerHTML=
-    '<div class="recipe-head"><div><div class="owner">CURRENT BUILD RECIPE</div><strong>'+esc(editorRecipe.title)+'</strong><div class="library-meta">'+esc(editorRecipe.asset_profile||"auto")+'</div></div><span>'+esc(editorRecipe.job_id)+'</span></div>'
+    '<div class="recipe-head"><div><div class="owner">CURRENT BUILD RECIPE</div><strong>'+esc(editorRecipe.title)+'</strong><div class="library-meta">'+esc(editorRecipe.asset_profile||"auto")+(editorRecipe.weapon_family?" · "+esc(editorRecipe.weapon_family):"")+'</div></div><span>'+esc(editorRecipe.job_id)+'</span></div>'
     +'<div class="recipe-bank '+bankClass+'">'+esc(bankText)+'</div>'
     +rows.map(([label,items])=>'<div class="recipe-row"><strong>'+label+'</strong><span>'+items.length+'</span><div class="recipe-items">'
       +(items.length?items.map(x=>'<button class="recipe-token" data-remove-kind="'+esc(x.kind||label.toLowerCase())+'" data-remove-id="'+esc(x.id)+'">'+esc(x.label||x.id)+' ×</button>').join(""):'<em>None</em>')
@@ -770,12 +786,28 @@ editorTabs.addEventListener("click",e=>{
   if(b)switchEditorTab(b.dataset.editorTab);
 });
 document.querySelector(".editor-body").addEventListener("click",e=>{
-  const profileButton=e.target.closest("[data-profile-id]");
-  if(profileButton&&editorRecipe){
-    editorRecipe.asset_profile=profileButton.dataset.profileId||"auto";
+  const familyButton=e.target.closest("[data-weapon-family]");
+  if(familyButton&&editorRecipe){
+    editorRecipe.asset_profile="weapon.firearm";
+    editorRecipe.weapon_family=familyButton.dataset.weaponFamily||"";
     persistRecipe();
     if(libraryCache){
       renderAssetProfiles(libraryCache.assetProfiles);
+      renderWeaponCatalog(libraryCache.weapons,libraryCache.weaponInventory,libraryCache.weaponSpec);
+    }
+    renderRecipeSummary();
+    applyEditorFilter();
+    document.getElementById("packageStatus").textContent="Weapon family locked: "+editorRecipe.weapon_family;
+    return;
+  }
+  const profileButton=e.target.closest("[data-profile-id]");
+  if(profileButton&&editorRecipe){
+    editorRecipe.asset_profile=profileButton.dataset.profileId||"auto";
+    if(editorRecipe.asset_profile!=="weapon.firearm")editorRecipe.weapon_family="";
+    persistRecipe();
+    if(libraryCache){
+      renderAssetProfiles(libraryCache.assetProfiles);
+      renderWeaponCatalog(libraryCache.weapons,libraryCache.weaponInventory,libraryCache.weaponSpec);
       renderMotionCatalog(libraryCache.motion);
     }
     renderRecipeSummary();
