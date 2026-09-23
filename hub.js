@@ -668,7 +668,8 @@ function renderWeaponCatalog(data,inventory,spec){
       family,
       actions:asset.actions||[],
       one_tap_ready:familyMatch,
-      compatibility_passed:familyMatch
+      family_compatible:familyMatch,
+      compatibility_passed:false
     };
     registerLibraryItem("weapon",item,{category:"local_templates",categoryLabel:"Local animated weapon templates"});
     const badge=familyMatch
@@ -892,6 +893,7 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
       system:item.system||null,
       params:item.params||null,
       requires_components:item.requires_components||null,
+      family_compatible:!!item.family_compatible,
       compatibility_passed:!!item.compatibility_passed,
       added_at:new Date().toISOString()
     };
@@ -912,7 +914,7 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
         document.getElementById("packageStatus").textContent="BLOCKED: "+item.family+" motion cannot be applied to "+editorRecipe.weapon_family+".";
         return;
       }
-      document.getElementById("packageStatus").textContent=item.compatibility_passed
+      document.getElementById("packageStatus").textContent=item.family_compatible
         ?"Family matched. Mechanical component QA remains required before GAME READY."
         :"Weapon template added to plan; compatibility is not proven yet.";
     }else if(kind==="motion"){
