@@ -973,6 +973,151 @@ document.getElementById("buildPackage").addEventListener("click",async()=>{
   }
 });
 
+
+// ---- HAYUYA universal model creator ---------------------------------------
+const creatorModal=document.getElementById("creatorModal");
+const creatorStatus=document.getElementById("creatorStatus");
+const createAssetProfile=document.getElementById("createAssetProfile");
+const createWeaponFamilyWrap=document.getElementById("createWeaponFamilyWrap");
+const createPrimary=document.getElementById("createPrimary");
+const createViews=document.getElementById("createViews");
+const createDetails=document.getElementById("createDetails");
+
+function openCreator(){
+  creatorModal.classList.add("open");
+  creatorModal.setAttribute("aria-hidden","false");
+  document.body.classList.add("modal-open");
+  creatorStatus.textContent="Ready.";
+  updateCreatorPreview();
+}
+function closeCreator(){
+  creatorModal.classList.remove("open");
+  creatorModal.setAttribute("aria-hidden","true");
+  if(!modal.classList.contains("open")&&!editorModal.classList.contains("open")){
+    document.body.classList.remove("modal-open");
+  }
+}
+function updateWeaponFamilyVisibility(){
+  createWeaponFamilyWrap.hidden=createAssetProfile.value!=="weapon.firearm";
+}
+function creatorFiles(){
+  return [
+    ...(createPrimary.files&&createPrimary.files[0]?[{file:createPrimary.files[0],role:"primary"}]:[]),
+    ...[...(createViews.files||[])].slice(0,7).map(file=>({file,role:"view"})),
+    ...[...(createDetails.files||[])].slice(0,8).map(file=>({file,role:"detail"}))
+  ];
+}
+function updateCreatorPreview(){
+  const host=document.getElementById("creatorPreviewList");
+  const files=creatorFiles();
+  host.innerHTML=files.map((x,i)=>{
+    const url=URL.createObjectURL(x.file);
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    return '<div class="creator-preview-item"><img src="'+url+'" alt=""><span>'+esc(x.role+" · "+x.file.name)+'</span></div>';
+  }).join("");
+}
+function blobToBase64(blob){
+  return new Promise((resolve,reject)=>{
+    const r=new FileReader();
+    r.onerror=()=>reject(r.error||new Error("file read failed"));
+    r.onload=()=>{
+      const result=String(r.result||"");
+      resolve(result.includes(",")?result.split(",",2)[1]:result);
+    };
+    r.readAsDataURL(blob);
+  });
+}
+async function optimizeImageFile(file,role){
+  const bitmap=await createImageBitmap(file);
+  try{
+    const maxEdge=role==="primary"?2048:role==="view"?1536:1280;
+    const scale=Math.min(1,maxEdge/Math.max(bitmap.width,bitmap.height));
+    const w=Math.max(1,Math.round(bitmap.width*scale));
+    const h=Math.max(1,Math.round(bitmap.height*scale));
+    const canvas=document.createElement("canvas");
+    canvas.width=w;canvas.height=h;
+    const ctx=canvas.getContext("2d",{alpha:true});
+    ctx.imageSmoothingEnabled=true;
+    ctx.imageSmoothingQuality="high";
+    ctx.drawImage(bitmap,0,0,w,h);
+    let blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",0.95));
+    if(!blob)throw new Error("Could not encode reference image.");
+    // Keep Vercel/GitHub transport bounded without crushing the primary detail.
+    if(blob.size>2_500_000){
+      blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",0.88));
+    }
+    return {
+      name:file.name.replace(/\.[^.]+$/,"")+".webp",
+      mime:"image/webp",
+      role,
+      width:w,height:h,
+      bytes:blob.size,
+      data_b64:await blobToBase64(blob)
+    };
+  }finally{
+    bitmap.close();
+  }
+}
+async function postCreator(payload,retryPin=true){
+  const headers={"Content-Type":"application/json"};
+  const savedPin=sessionStorage.getItem("hayuya_editor_pin")||"";
+  if(savedPin)headers["X-HAYUYA-PIN"]=savedPin;
+  const res=await fetch("/api/create-job",{method:"POST",headers,body:JSON.stringify(payload)});
+  const data=await res.json().catch(()=>({}));
+  if(res.status===401&&retryPin){
+    const pin=window.prompt("HAYUYA editor PIN");
+    if(pin!==null){
+      sessionStorage.setItem("hayuya_editor_pin",pin);
+      return postCreator(payload,false);
+    }
+  }
+  if(!res.ok)throw new Error(data.error+(data.detail?" · "+data.detail:""));
+  return data;
+}
+async function submitCreator(){
+  const title=document.getElementById("createTitle").value.trim();
+  if(!title){creatorStatus.textContent="Give the model a title.";return;}
+  if(!createPrimary.files||!createPrimary.files[0]){creatorStatus.textContent="Primary/front reference is required.";return;}
+  const button=document.getElementById("creatorSubmit");
+  button.disabled=true;
+  try{
+    const files=creatorFiles();
+    creatorStatus.textContent="Optimizing "+files.length+" reference image"+(files.length===1?"":"s")+"…";
+    const images=[];
+    for(let i=0;i<files.length;i++){
+      creatorStatus.textContent="Preparing reference "+(i+1)+"/"+files.length+"…";
+      images.push(await optimizeImageFile(files[i].file,files[i].role));
+    }
+    creatorStatus.textContent="Writing one atomic HAYUYA job to GitHub…";
+    const payload={
+      title,
+      asset_profile:createAssetProfile.value,
+      weapon_family:document.getElementById("createWeaponFamily").value,
+      texture_quality:document.getElementById("createQuality").value,
+      animation_requested:document.getElementById("createAnimation").checked,
+      images
+    };
+    const result=await postCreator(payload);
+    creatorStatus.textContent="QUEUED ✓ "+result.job_id;
+    setTimeout(()=>{closeCreator();load();},1200);
+  }catch(err){
+    creatorStatus.textContent="Could not queue model: "+err.message;
+  }finally{
+    button.disabled=false;
+  }
+}
+document.getElementById("newModel").addEventListener("click",openCreator);
+document.getElementById("creatorClose").addEventListener("click",closeCreator);
+document.getElementById("creatorCancel").addEventListener("click",closeCreator);
+document.getElementById("creatorSubmit").addEventListener("click",submitCreator);
+creatorModal.addEventListener("click",e=>{if(e.target===creatorModal)closeCreator();});
+createAssetProfile.addEventListener("change",updateWeaponFamilyVisibility);
+for(const input of [createPrimary,createViews,createDetails]){
+  input.addEventListener("change",updateCreatorPreview);
+}
+updateWeaponFamilyVisibility();
+
+
 document.getElementById("refresh").addEventListener("click",load);
 document.getElementById("filters").addEventListener("click",e=>{
   const b=e.target.closest("button[data-filter]");if(!b)return;
