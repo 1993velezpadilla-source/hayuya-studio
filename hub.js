@@ -643,6 +643,22 @@ function renderHayuyaAuto(spec,research){
     planText="Firearm family: "+currentFamily+". If ambiguous, HAYUYA researches identity/mechanism online, then requires model-part proof before GAME READY.";
   }
   const liveResearch=activeManifest&&activeManifest.research||null;
+  const partSummary=activeManifest&&activeManifest.part_map_summary||null;
+  const mechanicalFit=activeManifest&&activeManifest.mechanical_part_fit||null;
+  let partEvidenceHtml='<div class="library-note-block">No persisted part evidence yet.</div>';
+  if(partSummary||mechanicalFit){
+    const mapped=mechanicalFit&&mechanicalFit.components?Object.keys(mechanicalFit.components):[];
+    const missing=mechanicalFit&&mechanicalFit.missing_components||[];
+    const status=mechanicalFit&&mechanicalFit.status||"mapped";
+    const confidence=mechanicalFit?Math.round(Number(mechanicalFit.confidence||0)*100):0;
+    partEvidenceHtml='<article class="library-card">'
+      +'<div class="library-card-top"><strong>3D Part Evidence</strong><span class="lib-badge '+(mechanicalFit&&mechanicalFit.mechanical_ready?"local":"review")+'">'+esc(String(status).toUpperCase())+'</span></div>'
+      +(partSummary?'<div class="library-meta">'+esc(partSummary.components||0)+' connected components · '+esc(partSummary.mode||"asset")+'</div>':"")
+      +(mechanicalFit?'<div class="library-meta">Fit confidence: '+confidence+'%</div>':"")
+      +(mapped.length?'<div class="library-note">Mapped: '+esc(mapped.join(", "))+'</div>':"")
+      +(missing.length?'<div class="library-note">Still needed: '+esc(missing.join(", "))+'</div>':"")
+      +'</article>';
+  }
   let liveResearchHtml='<div class="library-note-block">'+esc((research.online_adapters||[]).map(x=>x.id+" · "+x.role).join(" · "))+'</div>';
   if(liveResearch){
     const sources=(liveResearch.sources||[]).map(src=>src.url
@@ -667,6 +683,7 @@ function renderHayuyaAuto(spec,research){
     +'<button data-motion-mode="manual">'+(!enabled?"Selected ✓":"Manual override")+'</button>'
     +'</div></article></section>'
     +'<section class="library-section"><h3>Evidence Priority</h3><div class="library-note-block"><div class="character-status-row">'+evidence+'</div></div></section>'
+    +'<section class="library-section"><h3>3D Part Detection</h3>'+partEvidenceHtml+'</section>'
     +'<section class="library-section"><h3>Online Research</h3>'+liveResearchHtml+'</section>';
 }
 function renderAssetProfiles(data){
