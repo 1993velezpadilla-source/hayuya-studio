@@ -156,8 +156,20 @@
             <img id="viewerReference" class="viewer-reference" alt="Referencia usada para generar el modelo" hidden>
             <div id="viewerReferenceEmpty" class="side-empty">Buscando referencia…</div>
           </div>
-          <div class="side-block">
-            <div class="side-label">QUALITY GATE</div>
+          <div class="side-block quality-model-block">
+            <div class="side-label">QUALITY GATE / MODEL</div>
+            <div class="quality-model-stage">
+              <model-viewer
+                id="qualityModelViewer"
+                camera-controls
+                touch-action="pan-y"
+                shadow-intensity="1"
+                exposure="1"
+                loading="eager"
+                reveal="auto">
+              </model-viewer>
+              <div class="quality-model-badge">LIVE PREVIEW</div>
+            </div>
             <div id="viewerQa" class="qa-card">Leyendo QA…</div>
           </div>
           <div class="side-block">
