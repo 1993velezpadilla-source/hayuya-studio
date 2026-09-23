@@ -131,7 +131,19 @@ const download=document.getElementById("viewerDownload");
 const characterBox=document.getElementById("viewerCharacter");
 const animationSelect=document.getElementById("viewerAnimation");
 const playButton=document.getElementById("viewerPlay");
+const qaOverlay=document.getElementById("viewerQaOverlay");
+const qaCard=document.getElementById("viewerQa");
 let animationPlaying=false;
+
+function syncQaOverlay(){
+  if(!qaOverlay||!qaCard)return;
+  const state=qaCard.classList.contains("pass")?"pass":qaCard.classList.contains("fail")?"fail":qaCard.classList.contains("legacy")?"legacy":"";
+  qaOverlay.className="viewer-qa-overlay"+(state?" "+state:"");
+  const strong=qaCard.querySelector("strong");
+  const text=(strong?strong.textContent:qaCard.textContent||"").trim();
+  qaOverlay.textContent="QUALITY GATE · "+(text||"loading…");
+}
+new MutationObserver(syncQaOverlay).observe(qaCard,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["class"]});
 
 async function loadPreviewMetadata(job){
   const refImg=document.getElementById("viewerReference");
@@ -363,6 +375,11 @@ document.getElementById("viewerPhoto").addEventListener("click",async()=>{
 
 const editorModal=document.getElementById("editorModal");
 const editorTabs=document.getElementById("editorTabs");
+const editorViewer=document.getElementById("editorModelViewer");
+const editorPreviewSelect=document.getElementById("editorPreviewAnimation");
+const editorPreviewPlay=document.getElementById("editorPreviewPlay");
+const editorPreviewReset=document.getElementById("editorPreviewReset");
+const editorPreviewStatus=document.getElementById("editorPreviewStatus");
 const audioPreview=document.getElementById("audioPreview");
 const audioPreviewLabel=document.getElementById("audioPreviewLabel");
 const audioPrev=document.getElementById("audioPrev");
@@ -375,6 +392,104 @@ let editorRecipe=null;
 let activeAudioFiles=[];
 let activeAudioIndex=0;
 let activeAudioPoolLabel="";
+let editorPreviewPlaying=false;
+let editorPendingAnimationClip=null;
+let editorPendingAutoFirst=false;
+
+function setEditorPreviewStatus(text){
+  if(editorPreviewStatus)editorPreviewStatus.textContent=text||"Ready.";
+}
+function editorModelUrl(){
+  if(viewer&&viewer.src)return viewer.src;
+  if(!activeJob)return "";
+  if(activeManifest&&activeManifest.preview_model){
+    return `${MODEL_ROOT}/${encodeURIComponent(activeJob.jobId)}/${encodeURIComponent(activeManifest.preview_model)}`;
+  }
+  return modelUrlFor(activeJob);
+}
+function syncEditorPreviewFromViewer(){
+  const url=editorModelUrl();
+  if(!url||!editorViewer)return;
+  editorPendingAnimationClip=animationSelect&&animationSelect.value?animationSelect.value:null;
+  editorPendingAutoFirst=!editorPendingAnimationClip;
+  if(editorViewer.src!==url){
+    setEditorPreviewStatus("Loading current model…");
+    editorViewer.src=url;
+  }else if(editorPendingAnimationClip){
+    const clips=Array.isArray(editorViewer.availableAnimations)?editorViewer.availableAnimations:[];
+    if(clips.includes(editorPendingAnimationClip)){
+      editorViewer.animationName=editorPendingAnimationClip;
+      try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}catch(_){}
+    }
+  }
+}
+function playEditorAnimation(item){
+  if(!item)return false;
+  const clip=item.clip||null;
+  const clips=Array.isArray(editorViewer.availableAnimations)?editorViewer.availableAnimations:[];
+  if(clip&&clips.includes(clip)){
+    editorPreviewSelect.value=clip;
+    editorViewer.animationName=clip;
+    try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}catch(_){}
+    setEditorPreviewStatus("Previewing "+(item.label||clip));
+    return true;
+  }
+  const bank=animationBankFor(item);
+  if(bank&&bank.model&&activeJob){
+    editorPendingAnimationClip=clip;
+    editorPendingAutoFirst=!clip;
+    const url=`${MODEL_ROOT}/${encodeURIComponent(activeJob.jobId)}/${encodeURIComponent(bank.model)}`;
+    setEditorPreviewStatus("Loading animation bank…");
+    editorViewer.src=url;
+    return true;
+  }
+  if(item.local_path){
+    editorPendingAnimationClip=clip;
+    editorPendingAutoFirst=!clip;
+    setEditorPreviewStatus("Loading local library preview…");
+    editorViewer.src=repoFileUrl(item.local_path);
+    return true;
+  }
+  setEditorPreviewStatus("No local preview file yet for "+(item.label||item.id||"this item")+".");
+  return false;
+}
+editorViewer.addEventListener("load",()=>{
+  const clips=Array.isArray(editorViewer.availableAnimations)?editorViewer.availableAnimations:[];
+  editorPreviewSelect.innerHTML="<option value=\"\">Static</option>"+clips.map(name=>"<option value=\""+esc(name)+"\">"+esc(name)+"</option>").join("");
+  editorPreviewSelect.disabled=clips.length===0;
+  editorPreviewPlay.disabled=clips.length===0;
+  if(clips.length){
+    const requested=editorPendingAnimationClip&&clips.includes(editorPendingAnimationClip)?editorPendingAnimationClip:null;
+    const preferred=requested||(editorPendingAutoFirst?clips.find(x=>/zombie.*idle|idle|walk|run|attack/i.test(x)):null)||clips[0];
+    editorPendingAnimationClip=null;
+    editorPendingAutoFirst=false;
+    editorPreviewSelect.value=preferred;
+    editorViewer.animationName=preferred;
+    try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}catch(_){}
+    setEditorPreviewStatus("Live preview · "+preferred);
+  }else{
+    editorPreviewPlaying=false;
+    editorPreviewPlay.textContent="▶ Play";
+    setEditorPreviewStatus("Static model preview.");
+  }
+});
+editorViewer.addEventListener("error",()=>setEditorPreviewStatus("Preview file could not be loaded."));
+editorPreviewSelect.addEventListener("change",()=>{
+  const name=editorPreviewSelect.value;
+  if(!name){try{editorViewer.pause();}catch(_){} editorPreviewPlaying=false;editorPreviewPlay.textContent="▶ Play";setEditorPreviewStatus("Static preview.");return;}
+  editorViewer.animationName=name;
+  try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";setEditorPreviewStatus("Live preview · "+name);}catch(_){}
+});
+editorPreviewPlay.addEventListener("click",()=>{
+  if(!editorPreviewSelect.value)return;
+  if(editorPreviewPlaying){try{editorViewer.pause();}catch(_){} editorPreviewPlaying=false;editorPreviewPlay.textContent="▶ Play";}
+  else{try{editorViewer.play({repetitions:Infinity});}catch(_){} editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}
+});
+editorPreviewReset.addEventListener("click",()=>{
+  editorViewer.cameraOrbit="auto auto auto";
+  editorViewer.cameraTarget="auto auto auto";
+  if(typeof editorViewer.jumpCameraToGoal==="function")editorViewer.jumpCameraToGoal();
+});
 
 function recipeKey(jobId){return "hayuya_recipe_"+jobId;}
 function inferredAssetProfile(){
@@ -606,6 +721,7 @@ function renderAnimationCatalog(data){
           +(item.license_note?'<div class="library-note">'+esc(item.license_note)+'</div>':"")
           +(item.note?'<div class="library-note">'+esc(item.note)+'</div>':"")
           +'<div class="library-card-actions">'
+          +((item.clip||item.local_path)?'<button class="animation-preview-button" data-animation-preview-kind="'+kind+'" data-animation-preview-id="'+esc(item.id)+'">▶ Preview</button>':"")
           +(canSelect?'<button data-library-kind="'+kind+'" data-library-id="'+esc(item.id)+'" data-default-label="'+buttonLabel+'">'+buttonLabel+'</button>':"")
           +(item.source_url?'<a href="'+esc(item.source_url)+'" target="_blank" rel="noreferrer">Source</a>':"")
           +'</div></article>';
@@ -799,7 +915,7 @@ function renderAudioCatalog(data){
         +'<div class="library-meta">'+esc(item.source||"")+(count?' · '+esc(count)+" sounds":"")+'</div>'
         +(item.notes?'<div class="library-note">'+esc(item.notes)+'</div>':"")
         +'<div class="library-card-actions">'
-        +'<button class="audio-listen" data-audio-id="'+esc(item.id)+'">Preview pool</button>'
+        +'<button class="audio-listen" data-audio-id="'+esc(item.id)+'">▶ Play sound</button>'
         +'<button data-library-kind="audio" data-library-id="'+esc(item.id)+'" data-default-label="One tap add">One tap add</button>'
         +'</div></article>';
     }).join("");
@@ -855,6 +971,7 @@ async function openEditor(){
   editorModal.classList.add("open");
   editorModal.setAttribute("aria-hidden","false");
   document.body.classList.add("modal-open");
+  syncEditorPreviewFromViewer();
   try{
     const libs=await loadLibraries();
     renderAssetProfiles(libs.assetProfiles);
@@ -872,6 +989,9 @@ async function openEditor(){
   }
 }
 function closeEditor(){
+  try{editorViewer.pause();}catch(_){}
+  editorPreviewPlaying=false;
+  editorPreviewPlay.textContent="▶ Play";
   editorModal.classList.remove("open");
   editorModal.setAttribute("aria-hidden","true");
   try{audioPreview.pause();}catch(_){}
@@ -932,6 +1052,13 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
     renderRecipeSummary();
     applyEditorFilter();
     document.getElementById("packageStatus").textContent="Asset profile: "+editorRecipe.asset_profile;
+    return;
+  }
+  const animationPreview=e.target.closest("[data-animation-preview-id]");
+  if(animationPreview){
+    const kind=animationPreview.dataset.animationPreviewKind||"animation";
+    const hit=libraryIndex.get(kind+":"+animationPreview.dataset.animationPreviewId);
+    if(hit&&hit.item)playEditorAnimation(hit.item);
     return;
   }
   const preview=e.target.closest(".audio-listen[data-audio-id]");
