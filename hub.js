@@ -1283,6 +1283,80 @@ const createWeaponFamilyWrap=document.getElementById("createWeaponFamilyWrap");
 const createPrimary=document.getElementById("createPrimary");
 const createViews=document.getElementById("createViews");
 const createDetails=document.getElementById("createDetails");
+const creatorPicked=new Map([
+  [createPrimary,[]],
+  [createViews,[]],
+  [createDetails,[]]
+]);
+
+function acceptedCreatorImages(files){
+  return [...(files||[])].filter(file=>
+    file && (
+      /^image\/(png|jpeg|webp)$/i.test(file.type||"") ||
+      /\.(png|jpe?g|webp)$/i.test(file.name||"")
+    )
+  );
+}
+function creatorLimitFor(input){
+  if(input===createPrimary)return 1;
+  if(input===createViews)return 7;
+  return 8;
+}
+function creatorInputFiles(input){
+  const picked=creatorPicked.get(input);
+  if(picked && picked.length)return picked;
+  return [...(input.files||[])];
+}
+function setCreatorFiles(input,files,{append=false}={}){
+  const current=append?creatorInputFiles(input):[];
+  const merged=[...current,...acceptedCreatorImages(files)];
+  const unique=[];
+  const seen=new Set();
+  for(const file of merged){
+    const key=[file.name,file.size,file.lastModified].join(":");
+    if(seen.has(key))continue;
+    seen.add(key);
+    unique.push(file);
+    if(unique.length>=creatorLimitFor(input))break;
+  }
+  creatorPicked.set(input,unique);
+  try{
+    const dt=new DataTransfer();
+    unique.forEach(file=>dt.items.add(file));
+    input.files=dt.files;
+  }catch(_){}
+  updateCreatorPreview();
+}
+function setupCreatorDrop(input){
+  const zone=input.closest(".creator-drop");
+  if(!zone)return;
+  const clear=()=>zone.classList.remove("drag-over");
+  zone.addEventListener("dragenter",event=>{
+    event.preventDefault();
+    zone.classList.add("drag-over");
+  });
+  zone.addEventListener("dragover",event=>{
+    event.preventDefault();
+    if(event.dataTransfer)event.dataTransfer.dropEffect="copy";
+    zone.classList.add("drag-over");
+  });
+  zone.addEventListener("dragleave",event=>{
+    if(!zone.contains(event.relatedTarget))clear();
+  });
+  zone.addEventListener("drop",event=>{
+    event.preventDefault();
+    clear();
+    const dropped=acceptedCreatorImages(event.dataTransfer&&event.dataTransfer.files);
+    if(!dropped.length){
+      creatorStatus.textContent="Drop PNG, JPG or WebP images only.";
+      return;
+    }
+    setCreatorFiles(input,dropped,{append:input.multiple});
+    creatorStatus.textContent=input===createPrimary
+      ?"Primary reference ready."
+      : creatorInputFiles(input).length+" image(s) ready.";
+  });
+}
 
 function openCreator(){
   creatorModal.classList.add("open");
@@ -1302,10 +1376,13 @@ function updateWeaponFamilyVisibility(){
   createWeaponFamilyWrap.hidden=createAssetProfile.value!=="weapon.firearm";
 }
 function creatorFiles(){
+  const primary=creatorInputFiles(createPrimary);
+  const views=creatorInputFiles(createViews);
+  const details=creatorInputFiles(createDetails);
   return [
-    ...(createPrimary.files&&createPrimary.files[0]?[{file:createPrimary.files[0],role:"primary"}]:[]),
-    ...[...(createViews.files||[])].slice(0,7).map(file=>({file,role:"view"})),
-    ...[...(createDetails.files||[])].slice(0,8).map(file=>({file,role:"detail"}))
+    ...(primary[0]?[{file:primary[0],role:"primary"}]:[]),
+    ...views.slice(0,7).map(file=>({file,role:"view"})),
+    ...details.slice(0,8).map(file=>({file,role:"detail"}))
   ];
 }
 function updateCreatorPreview(){
@@ -1378,7 +1455,7 @@ async function postCreator(payload,retryPin=true){
 async function submitCreator(){
   const title=document.getElementById("createTitle").value.trim();
   if(!title){creatorStatus.textContent="Give the model a title.";return;}
-  if(!createPrimary.files||!createPrimary.files[0]){creatorStatus.textContent="Primary/front reference is required.";return;}
+  if(!creatorInputFiles(createPrimary)[0]){creatorStatus.textContent="Primary/front reference is required.";return;}
   const button=document.getElementById("creatorSubmit");
   button.disabled=true;
   try{
@@ -1414,7 +1491,11 @@ document.getElementById("creatorSubmit").addEventListener("click",submitCreator)
 creatorModal.addEventListener("click",e=>{if(e.target===creatorModal)closeCreator();});
 createAssetProfile.addEventListener("change",updateWeaponFamilyVisibility);
 for(const input of [createPrimary,createViews,createDetails]){
-  input.addEventListener("change",updateCreatorPreview);
+  input.addEventListener("change",()=>{
+    creatorPicked.set(input,acceptedCreatorImages(input.files).slice(0,creatorLimitFor(input)));
+    updateCreatorPreview();
+  });
+  setupCreatorDrop(input);
 }
 updateWeaponFamilyVisibility();
 
