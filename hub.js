@@ -318,6 +318,334 @@ document.getElementById("viewerPhoto").addEventListener("click",async()=>{
   }
 });
 
+
+const editorModal=document.getElementById("editorModal");
+const editorTabs=document.getElementById("editorTabs");
+const audioPreview=document.getElementById("audioPreview");
+const libraryIndex=new Map();
+let libraryCache=null;
+let editorRecipe=null;
+
+function recipeKey(jobId){return "hayuya_recipe_"+jobId;}
+function emptyRecipe(job){
+  return {
+    schema:1,
+    job_id:job.jobId,
+    title:job.title,
+    owner:job.owner,
+    model_path:"hayuya/models/"+job.jobId+"/model.glb",
+    skeleton_type:"hayuya_humanoid_v1",
+    selected:{
+      animations:[],
+      real_mocap:[],
+      audio:[],
+      addons:[]
+    },
+    package:{
+      include_source_reference:true,
+      include_manifest:true,
+      include_licenses:true,
+      output_format:"zip"
+    },
+    updated_at:new Date().toISOString()
+  };
+}
+function loadRecipe(job){
+  try{
+    const saved=localStorage.getItem(recipeKey(job.jobId));
+    if(saved){
+      const parsed=JSON.parse(saved);
+      if(parsed && parsed.job_id===job.jobId)return parsed;
+    }
+  }catch(_){}
+  return emptyRecipe(job);
+}
+function persistRecipe(){
+  if(!editorRecipe)return;
+  editorRecipe.updated_at=new Date().toISOString();
+  localStorage.setItem(recipeKey(editorRecipe.job_id),JSON.stringify(editorRecipe));
+}
+function selectedBucket(kind){
+  if(kind==="animation")return editorRecipe.selected.animations;
+  if(kind==="mocap")return editorRecipe.selected.real_mocap;
+  if(kind==="audio")return editorRecipe.selected.audio;
+  return editorRecipe.selected.addons;
+}
+function selectedHas(kind,id){
+  const bucket=selectedBucket(kind);
+  return bucket.some(x=>x.id===id);
+}
+function upsertSelection(kind,payload){
+  const bucket=selectedBucket(kind);
+  const i=bucket.findIndex(x=>x.id===payload.id);
+  if(i>=0)bucket[i]=payload;
+  else bucket.push(payload);
+  persistRecipe();
+  renderRecipeSummary();
+  refreshLibrarySelectedStates();
+}
+function removeSelection(kind,id){
+  const bucket=selectedBucket(kind);
+  const i=bucket.findIndex(x=>x.id===id);
+  if(i>=0)bucket.splice(i,1);
+  persistRecipe();
+  renderRecipeSummary();
+  refreshLibrarySelectedStates();
+}
+function refreshLibrarySelectedStates(){
+  document.querySelectorAll("[data-library-kind][data-library-id]").forEach(btn=>{
+    const on=selectedHas(btn.dataset.libraryKind,btn.dataset.libraryId);
+    btn.classList.toggle("selected",on);
+    btn.textContent=on?"Added ✓":(btn.dataset.defaultLabel||"Add");
+  });
+}
+async function loadLibraries(){
+  if(libraryCache)return libraryCache;
+  const [animations,audio,addons]=await Promise.all([
+    fetchJson(repoFileUrl("hayuya/library/zombie_animations.json")),
+    fetchJson(repoFileUrl("hayuya/library/zombie_audio.json")),
+    fetchJson(repoFileUrl("hayuya/library/character_addons.json"))
+  ]);
+  libraryCache={animations,audio,addons};
+  return libraryCache;
+}
+function availabilityBadge(item){
+  const a=item.availability||"local";
+  if(a==="local")return '<span class="lib-badge local">LOCAL</span>';
+  if(a==="external_download_required")return '<span class="lib-badge external">FREE / EXTERNAL</span>';
+  if(a==="external_license_review")return '<span class="lib-badge review">LICENSE REVIEW</span>';
+  if(a==="paid_external")return '<span class="lib-badge paid">PAID / EXTERNAL</span>';
+  return '<span class="lib-badge">'+esc(a.toUpperCase())+'</span>';
+}
+function registerLibraryItem(kind,item,extra={}){
+  const key=kind+":"+item.id;
+  libraryIndex.set(key,{kind,item,...extra});
+  return key;
+}
+function renderAnimationCatalog(data){
+  libraryIndex.clear();
+  const basic=(data.groups||[]).find(g=>g.id==="basic");
+  const mocap=(data.groups||[]).find(g=>g.id==="real_mocap");
+  const cc0=(data.groups||[]).find(g=>g.id==="cc0_expansion");
+
+  const renderGroup=(group,kind)=>{
+    if(!group)return "";
+    return (group.categories||[]).map(cat=>{
+      const items=(cat.items||[]).map(item=>{
+        registerLibraryItem(kind,item,{category:cat.id,categoryLabel:cat.label,group:group.id});
+        const meta=[
+          item.source||item.performer||"",
+          item.clip||"",
+          item.count?String(item.count)+" clips":"",
+          item.format?(Array.isArray(item.format)?item.format.join("/"):item.format):""
+        ].filter(Boolean).join(" · ");
+        const oneTap=item.availability==="local";
+        const buttonLabel=oneTap?"One tap apply":"Add to plan";
+        return '<article class="library-card">'
+          +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong>'+availabilityBadge(item)+'</div>'
+          +(meta?'<div class="library-meta">'+esc(meta)+'</div>':"")
+          +(item.license?'<div class="library-license">'+esc(item.license)+'</div>':"")
+          +(item.license_note?'<div class="library-note">'+esc(item.license_note)+'</div>':"")
+          +'<div class="library-card-actions">'
+          +'<button data-library-kind="'+kind+'" data-library-id="'+esc(item.id)+'" data-default-label="'+buttonLabel+'">'+buttonLabel+'</button>'
+          +(item.source_url?'<a href="'+esc(item.source_url)+'" target="_blank" rel="noreferrer">Source</a>':"")
+          +'</div></article>';
+      }).join("");
+      return '<section class="library-section"><h3>'+esc(cat.label)+'</h3>'
+        +(items||'<div class="library-empty">No clips ingested in this category yet.</div>')
+        +'</section>';
+    }).join("");
+  };
+
+  document.getElementById("zombieAnimationLibrary").innerHTML=
+    renderGroup(basic,"animation")
+    +'<section class="library-section"><h3>CC0 Expansion</h3><div class="library-note-block">Free expansion packs selected for ingestion into the one-tap library.</div></section>'
+    +renderGroup(cc0,"mocap");
+  document.getElementById("mocapLibrary").innerHTML=renderGroup(mocap,"mocap");
+}
+function renderAudioCatalog(data){
+  const html=(data.categories||[]).map(cat=>{
+    const items=(cat.subcategories||[]).map(item=>{
+      registerLibraryItem("audio",item,{category:cat.id,categoryLabel:cat.label});
+      const count=Array.isArray(item.files)?item.files.length:(item.directory?"pool":"");
+      return '<article class="library-card">'
+        +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong><span class="lib-badge local">LOCAL CC0</span></div>'
+        +'<div class="library-meta">'+esc(item.source||"")+(count?' · '+esc(count):"")+'</div>'
+        +'<div class="library-card-actions">'
+        +'<button class="audio-listen" data-audio-id="'+esc(item.id)+'">Preview</button>'
+        +'<button data-library-kind="audio" data-library-id="'+esc(item.id)+'" data-default-label="One tap add">One tap add</button>'
+        +'</div></article>';
+    }).join("");
+    return '<section class="library-section"><h3>'+esc(cat.label)+'</h3>'+items+'</section>';
+  }).join("");
+  document.getElementById("audioLibrary").innerHTML=html;
+}
+function renderAddonCatalog(data){
+  document.getElementById("addonLibrary").innerHTML=(data.categories||[]).map(cat=>{
+    const items=(cat.items||[]).map(item=>{
+      registerLibraryItem("addon",item,{category:cat.id,categoryLabel:cat.label});
+      return '<article class="library-card">'
+        +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong><span class="lib-badge local">HAYUYA</span></div>'
+        +'<div class="library-meta">'+esc(item.type||"")+'</div>'
+        +'<div class="library-card-actions"><button data-library-kind="addon" data-library-id="'+esc(item.id)+'" data-default-label="One tap add">One tap add</button></div>'
+        +'</article>';
+    }).join("");
+    return '<section class="library-section"><h3>'+esc(cat.label)+'</h3>'+items+'</section>';
+  }).join("");
+}
+function renderRecipeSummary(){
+  if(!editorRecipe)return;
+  const s=editorRecipe.selected;
+  const rows=[
+    ["Animations",s.animations],
+    ["Real Mocap",s.real_mocap],
+    ["Audio",s.audio],
+    ["Add-ons",s.addons]
+  ];
+  document.getElementById("recipeSummary").innerHTML=
+    '<div class="recipe-head"><div><div class="owner">CURRENT BUILD RECIPE</div><strong>'+esc(editorRecipe.title)+'</strong></div><span>'+esc(editorRecipe.job_id)+'</span></div>'
+    +rows.map(([label,items])=>'<div class="recipe-row"><strong>'+label+'</strong><span>'+items.length+'</span><div class="recipe-items">'
+      +(items.length?items.map(x=>'<button class="recipe-token" data-remove-kind="'+esc(x.kind||label.toLowerCase())+'" data-remove-id="'+esc(x.id)+'">'+esc(x.label||x.id)+' ×</button>').join(""):'<em>None</em>')
+      +'</div></div>').join("");
+}
+async function openEditor(){
+  if(!activeJob)return;
+  editorRecipe=loadRecipe(activeJob);
+  document.getElementById("editorTitle").textContent=activeJob.title;
+  document.getElementById("editorSubtitle").textContent=activeJob.jobId;
+  document.getElementById("packageStatus").textContent="Ready to edit.";
+  editorModal.classList.add("open");
+  editorModal.setAttribute("aria-hidden","false");
+  document.body.classList.add("modal-open");
+  try{
+    const libs=await loadLibraries();
+    renderAnimationCatalog(libs.animations);
+    renderAudioCatalog(libs.audio);
+    renderAddonCatalog(libs.addons);
+    renderRecipeSummary();
+    refreshLibrarySelectedStates();
+  }catch(err){
+    document.getElementById("packageStatus").textContent="Library load failed: "+err.message;
+  }
+}
+function closeEditor(){
+  editorModal.classList.remove("open");
+  editorModal.setAttribute("aria-hidden","true");
+  try{audioPreview.pause();}catch(_){}
+}
+function switchEditorTab(name){
+  document.querySelectorAll("#editorTabs button").forEach(b=>b.classList.toggle("active",b.dataset.editorTab===name));
+  document.querySelectorAll("[data-editor-panel]").forEach(p=>p.classList.toggle("active",p.dataset.editorPanel===name));
+}
+document.getElementById("viewerEdit").addEventListener("click",openEditor);
+document.getElementById("editorClose").addEventListener("click",closeEditor);
+editorModal.addEventListener("click",e=>{if(e.target===editorModal)closeEditor();});
+editorTabs.addEventListener("click",e=>{
+  const b=e.target.closest("button[data-editor-tab]");
+  if(b)switchEditorTab(b.dataset.editorTab);
+});
+document.querySelector(".editor-body").addEventListener("click",e=>{
+  const preview=e.target.closest(".audio-listen[data-audio-id]");
+  if(preview){
+    const hit=libraryIndex.get("audio:"+preview.dataset.audioId);
+    const item=hit&&hit.item;
+    const file=item&&Array.isArray(item.files)&&item.files[0];
+    if(file){
+      audioPreview.src=repoFileUrl(file);
+      audioPreview.play().catch(()=>{});
+    }
+    return;
+  }
+  const btn=e.target.closest("[data-library-kind][data-library-id]");
+  if(btn){
+    const kind=btn.dataset.libraryKind;
+    const id=btn.dataset.libraryId;
+    const hit=libraryIndex.get(kind+":"+id);
+    if(!hit)return;
+    if(selectedHas(kind,id)){
+      removeSelection(kind,id);
+      return;
+    }
+    const item=hit.item;
+    const payload={
+      kind,
+      id:item.id,
+      label:item.label,
+      category:hit.category||"",
+      category_label:hit.categoryLabel||"",
+      source:item.source||item.performer||"",
+      clip:item.clip||null,
+      files:item.files||null,
+      directory:item.directory||null,
+      source_url:item.source_url||null,
+      availability:item.availability||"local",
+      added_at:new Date().toISOString()
+    };
+    upsertSelection(kind,payload);
+    if(kind==="animation" && item.clip){
+      const clips=Array.isArray(viewer.availableAnimations)?viewer.availableAnimations:[];
+      if(clips.includes(item.clip)){
+        animationSelect.value=item.clip;
+        viewer.animationName=item.clip;
+        try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause animation";}catch(_){}
+        document.getElementById("packageStatus").textContent="Applied to live preview: "+item.label;
+      }else{
+        document.getElementById("packageStatus").textContent="Added to recipe. Build will retarget/apply: "+item.label;
+      }
+    }else if(kind==="mocap" && item.availability!=="local"){
+      document.getElementById("packageStatus").textContent="Added to plan. External motion must be ingested/licensed before package build.";
+    }else{
+      document.getElementById("packageStatus").textContent="Added: "+item.label;
+    }
+    return;
+  }
+  const remove=e.target.closest("[data-remove-id]");
+  if(remove){
+    const id=remove.dataset.removeId;
+    const all=[
+      ["animation",editorRecipe.selected.animations],
+      ["mocap",editorRecipe.selected.real_mocap],
+      ["audio",editorRecipe.selected.audio],
+      ["addon",editorRecipe.selected.addons]
+    ];
+    const pair=all.find(([,arr])=>arr.some(x=>x.id===id));
+    if(pair)removeSelection(pair[0],id);
+  }
+});
+document.getElementById("saveRecipe").addEventListener("click",()=>{
+  if(!editorRecipe)return;
+  persistRecipe();
+  document.getElementById("packageStatus").textContent="Recipe saved on this device.";
+});
+document.getElementById("downloadRecipe").addEventListener("click",()=>{
+  if(!editorRecipe)return;
+  persistRecipe();
+  const blob=new Blob([JSON.stringify(editorRecipe,null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download=editorRecipe.job_id+"-hayuya-recipe.json";
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+document.getElementById("buildPackage").addEventListener("click",async()=>{
+  if(!editorRecipe)return;
+  persistRecipe();
+  const status=document.getElementById("packageStatus");
+  status.textContent="Queueing game-ready package…";
+  try{
+    const res=await fetch("/api/build-package",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(editorRecipe)
+    });
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(data.error||("HTTP "+res.status));
+    status.textContent=data.message||"Package queued.";
+  }catch(err){
+    status.textContent="Package API: "+err.message;
+  }
+});
+
 document.getElementById("refresh").addEventListener("click",load);
 document.getElementById("filters").addEventListener("click",e=>{
   const b=e.target.closest("button[data-filter]");if(!b)return;
