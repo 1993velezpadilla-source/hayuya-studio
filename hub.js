@@ -160,6 +160,15 @@ async function loadPreviewMetadata(job){
 
   try{
     const manifest=await fetchJson(manifestUrlFor(job));
+    if(manifest.preview_model){
+      const previewUrl=`${MODEL_ROOT}/${encodeURIComponent(job.jobId)}/${encodeURIComponent(manifest.preview_model)}`;
+      if(viewer.src!==previewUrl){
+        loading.hidden=false;
+        viewer.src=previewUrl;
+        download.href=previewUrl;
+        download.download=`${job.jobId}-animated.glb`;
+      }
+    }
     if(refImg.hidden && manifest.source && !/^https?:/i.test(manifest.source)){
       refImg.onload=()=>{refImg.hidden=false;refEmpty.hidden=true;};
       refImg.onerror=()=>{};
