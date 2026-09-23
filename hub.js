@@ -598,6 +598,13 @@ function renderAddonCatalog(data){
 function renderRecipeSummary(){
   if(!editorRecipe)return;
   const s=editorRecipe.selected;
+  const sources=[...new Set((s.animations||[]).filter(x=>x.availability==="local"&&x.source&&x.clip).map(x=>x.source))];
+  const unresolved=(s.animations||[]).filter(x=>x.availability!=="local").length+(s.real_mocap||[]).filter(x=>x.availability!=="local").length;
+  let bankClass="pass";
+  let bankText="No animation bank selected";
+  if(sources.length===1)bankText="Animation bank: "+sources[0];
+  if(sources.length>1){bankClass="warn";bankText="Mixed animation banks — preview works, final merged bank still pending";}
+  if(unresolved){bankClass="warn";bankText+=" · "+unresolved+" external/retarget item(s)";}
   const rows=[
     ["Animations",s.animations],
     ["Real Mocap",s.real_mocap],
@@ -606,6 +613,7 @@ function renderRecipeSummary(){
   ];
   document.getElementById("recipeSummary").innerHTML=
     '<div class="recipe-head"><div><div class="owner">CURRENT BUILD RECIPE</div><strong>'+esc(editorRecipe.title)+'</strong></div><span>'+esc(editorRecipe.job_id)+'</span></div>'
+    +'<div class="recipe-bank '+bankClass+'">'+esc(bankText)+'</div>'
     +rows.map(([label,items])=>'<div class="recipe-row"><strong>'+label+'</strong><span>'+items.length+'</span><div class="recipe-items">'
       +(items.length?items.map(x=>'<button class="recipe-token" data-remove-kind="'+esc(x.kind||label.toLowerCase())+'" data-remove-id="'+esc(x.id)+'">'+esc(x.label||x.id)+' ×</button>').join(""):'<em>None</em>')
       +'</div></div>').join("");
