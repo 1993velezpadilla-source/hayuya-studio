@@ -108,9 +108,21 @@
         </div>
         <label class="creator-check"><input id="createAnimation" type="checkbox" checked> Prepare profile-compatible animation/motion</label>
         <div class="creator-files">
-          <label class="creator-drop">Primary / Front Reference<input id="createPrimary" type="file" accept="image/png,image/jpeg,image/webp"></label>
-          <label class="creator-drop">Extra Geometry Views<input id="createViews" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
-          <label class="creator-drop">Detail / Face / Material Closeups<input id="createDetails" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+          <label class="creator-drop" data-drop-role="primary">
+            <span class="creator-drop-title">Primary / Front Reference</span>
+            <span class="creator-drop-hint">Click to browse or drag & drop an image here</span>
+            <input id="createPrimary" type="file" accept="image/png,image/jpeg,image/webp">
+          </label>
+          <label class="creator-drop" data-drop-role="view">
+            <span class="creator-drop-title">Extra Geometry Views</span>
+            <span class="creator-drop-hint">Click to browse or drag & drop up to 7 images</span>
+            <input id="createViews" type="file" accept="image/png,image/jpeg,image/webp" multiple>
+          </label>
+          <label class="creator-drop" data-drop-role="detail">
+            <span class="creator-drop-title">Detail / Face / Material Closeups</span>
+            <span class="creator-drop-hint">Click to browse or drag & drop up to 8 closeups</span>
+            <input id="createDetails" type="file" accept="image/png,image/jpeg,image/webp" multiple>
+          </label>
         </div>
         <div class="creator-note">HAYUYA keeps geometry views separate from closeups so a face/material crop cannot warp the whole object. Images are phone-compressed only when necessary; the server writes one atomic GitHub commit so the queue starts once.</div>
         <div id="creatorPreviewList" class="creator-preview-list"></div>
