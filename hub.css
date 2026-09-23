@@ -17,3 +17,5 @@
 .audio-preview-dock audio{grid-column:1/-1;width:100%;margin:0!important;height:38px}
 @media(max-width:680px){.editor-tools{grid-template-columns:1fr;top:-8px;padding:8px 0}.audio-preview-dock{bottom:-8px;grid-template-columns:1fr auto}}
 .recipe-bank{border:1px solid var(--line);background:#0f151f;border-radius:12px;padding:9px 10px;font-size:9px;font-weight:850;color:var(--muted)}.recipe-bank.pass{color:var(--green);border-color:rgba(78,233,138,.2)}.recipe-bank.warn{color:var(--yellow);border-color:rgba(255,203,98,.2)}
+
+.profile-card.profile-selected{border-color:rgba(40,217,255,.42);background:linear-gradient(145deg,rgba(40,217,255,.09),rgba(13,18,26,.98));box-shadow:inset 0 0 0 1px rgba(40,217,255,.06)}.profile-card.profile-selected strong{color:#fff}.profile-card [data-profile-id],.profile-card [data-weapon-family]{width:100%}
