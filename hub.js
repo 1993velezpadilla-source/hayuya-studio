@@ -178,11 +178,18 @@ async function loadPreviewMetadata(job){
       refImg.src=repoFileUrl(manifest.source);
     }
     const gate=manifest.quality_gate;
+    const tex=manifest.texture_gate||null;
     if(gate && gate.passed===true){
       qa.className="qa-card pass";
       const faces=Number(gate.faces||0).toLocaleString();
       const comps=Number(gate.components||0).toLocaleString();
-      qa.innerHTML=`<strong>QA PASS</strong><span>${faces} faces · ${comps} components</span><span>Degenerate ${Number(gate.degenerate_ratio||0).toFixed(4)}</span>`;
+      const texLine=tex
+        ? "<span>Texture "+esc(tex.max_edge||"?")+"px · detail "+esc(Number(tex.mean_edge_variance||0).toFixed(1))+"</span>"
+        : "";
+      const refine=manifest.texture_refinement_pending
+        ? "<span class=\"qa-warn\">Texture refinement pending → target "+esc(manifest.requested_texture_target||"?")+"px</span>"
+        : "";
+      qa.innerHTML=`<strong>QA PASS</strong><span>${faces} faces · ${comps} components</span><span>Degenerate ${Number(gate.degenerate_ratio||0).toFixed(4)}</span>`+texLine+refine;
     }else if(gate && gate.passed===false){
       qa.className="qa-card fail";
       qa.innerHTML=`<strong>QA REJECTED</strong><span>${esc((gate.reasons||[]).join(" · "))}</span>`;
