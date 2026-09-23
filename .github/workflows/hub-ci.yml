@@ -7,6 +7,7 @@ on:
       - index.html
       - hub.js
       - hub.css
+      - api/**
       - .github/workflows/hub-ci.yml
 
 permissions:
@@ -22,7 +23,9 @@ jobs:
         with:
           node-version: "22"
       - name: Validate JavaScript
-        run: node --check hub.js
+        run: |
+          node --check hub.js
+          node --check api/build-package.js
       - name: Validate critical viewer hooks
         run: |
           grep -q 'viewerReference' index.html
@@ -35,3 +38,8 @@ jobs:
           grep -q 'quality_gate' hub.js
           grep -q 'manifest.character' hub.js
           grep -q 'availableAnimations' hub.js
+          grep -q 'zombieAnimationLibrary' index.html
+          grep -q 'mocapLibrary' index.html
+          grep -q 'audioLibrary' index.html
+          grep -q 'addonLibrary' index.html
+          grep -q 'build-package' hub.js
