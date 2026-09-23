@@ -101,6 +101,7 @@
           <option value="">Static</option>
         </select>
         <button id="viewerPlay" disabled>Play animation</button>
+        <button id="viewerEdit" class="edit-primary">Edit character</button>
         <button id="viewerReset">Reset view</button>
         <button id="viewerRotate">Auto rotate</button>
         <button id="viewerFullscreen">Fullscreen</button>
@@ -108,6 +109,56 @@
         <a id="viewerDownload" download>Download GLB</a>
       </div>
       <div class="viewer-help">Arrastra con un dedo para rotar · pinch para zoom · dos dedos para mover.</div>
+    </div>
+  </div>
+
+  <div id="editorModal" class="editor-modal" aria-hidden="true">
+    <div class="editor-shell" role="dialog" aria-modal="true" aria-labelledby="editorTitle">
+      <header class="editor-header">
+        <div>
+          <div class="owner">HAYUYA CHARACTER EDITOR</div>
+          <div id="editorTitle" class="editor-title">Character</div>
+          <div id="editorSubtitle" class="jobid"></div>
+        </div>
+        <button id="editorClose" class="viewer-close" aria-label="Cerrar editor">✕</button>
+      </header>
+
+      <nav class="editor-tabs" id="editorTabs">
+        <button class="active" data-editor-tab="zombie">Zombie Animations</button>
+        <button data-editor-tab="mocap">Real Mocap</button>
+        <button data-editor-tab="audio">Zombie Audio</button>
+        <button data-editor-tab="addons">Add-ons</button>
+        <button data-editor-tab="package">Package</button>
+      </nav>
+
+      <section class="editor-body">
+        <div class="editor-panel active" data-editor-panel="zombie">
+          <div class="editor-intro">Walking, chase, attacks, crawlers, hits, deaths, idles and transitions — organized by role. One tap adds the motion to this character recipe.</div>
+          <div id="zombieAnimationLibrary" class="library-grid"></div>
+        </div>
+        <div class="editor-panel" data-editor-panel="mocap">
+          <div class="editor-intro">Human-performed zombie motion capture is kept separate from the standard library. Packs not yet ingested stay clearly marked as external.</div>
+          <div id="mocapLibrary" class="library-grid"></div>
+        </div>
+        <div class="editor-panel" data-editor-panel="audio">
+          <div class="editor-intro">Zombie vocals, attacks, pain, deaths, screams, footsteps and crawler/wet movement. Tap a pool to attach it to the character recipe.</div>
+          <div id="audioLibrary" class="library-grid"></div>
+          <audio id="audioPreview" controls preload="none"></audio>
+        </div>
+        <div class="editor-panel" data-editor-panel="addons">
+          <div class="editor-intro">Face, blink, jaw, hair, clothing motion, event bindings and quality passes.</div>
+          <div id="addonLibrary" class="library-grid"></div>
+        </div>
+        <div class="editor-panel" data-editor-panel="package">
+          <div class="recipe-summary" id="recipeSummary"></div>
+          <div class="package-actions">
+            <button id="saveRecipe">Save recipe</button>
+            <button id="downloadRecipe">Download recipe JSON</button>
+            <button id="buildPackage" class="edit-primary">Build game-ready package</button>
+          </div>
+          <div id="packageStatus" class="package-status">Nothing queued yet.</div>
+        </div>
+      </section>
     </div>
   </div>
 
