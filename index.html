@@ -146,6 +146,7 @@
             loading="eager"
             reveal="auto">
           </model-viewer>
+          <div id="viewerQaOverlay" class="viewer-qa-overlay">QUALITY GATE · loading…</div>
           <div id="viewerLoading" class="viewer-loading">Cargando modelo 3D…</div>
           <div id="viewerError" class="viewer-error" hidden>No pude cargar este modelo todavía.</div>
         </div>
@@ -204,6 +205,29 @@
         <button data-editor-tab="addons">Add-ons</button>
         <button data-editor-tab="package">Package</button>
       </nav>
+
+      <section class="editor-live-preview" id="editorLivePreview">
+        <div class="editor-preview-stage">
+          <model-viewer
+            id="editorModelViewer"
+            camera-controls
+            touch-action="pan-y"
+            shadow-intensity="1"
+            exposure="1"
+            loading="eager"
+            reveal="auto">
+          </model-viewer>
+          <div class="editor-preview-badge">LIVE MODEL PREVIEW</div>
+          <div id="editorPreviewStatus" class="editor-preview-status">Ready.</div>
+        </div>
+        <div class="editor-preview-controls">
+          <select id="editorPreviewAnimation" aria-label="Preview animation">
+            <option value="">Static</option>
+          </select>
+          <button id="editorPreviewPlay" disabled>▶ Play</button>
+          <button id="editorPreviewReset">Reset view</button>
+        </div>
+      </section>
 
       <section class="editor-body">
         <div class="editor-tools">
