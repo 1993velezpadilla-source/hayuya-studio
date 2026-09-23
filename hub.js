@@ -9,6 +9,8 @@ const MODEL_ROOT=`${RAW_ROOT}/hayuya/models`;
 let jobs=[];
 let activeFilter="all";
 let activeJob=null;
+let activeManifest=null;
+let pendingAnimationClip=null;
 
 function parseTitle(run){
   let text=(run.display_title||"").replace(/^HAYUYA\s*•\s*/i,"").trim();
@@ -160,6 +162,7 @@ async function loadPreviewMetadata(job){
 
   try{
     const manifest=await fetchJson(manifestUrlFor(job));
+    activeManifest=manifest;
     if(manifest.preview_model){
       const previewUrl=`${MODEL_ROOT}/${encodeURIComponent(job.jobId)}/${encodeURIComponent(manifest.preview_model)}`;
       if(viewer.src!==previewUrl){
@@ -220,6 +223,8 @@ async function loadPreviewMetadata(job){
 function openViewer(job){
   if(job.state!=="done") return;
   activeJob=job;
+  activeManifest=null;
+  pendingAnimationClip=null;
   const url=modelUrlFor(job);
   document.getElementById("viewerTitle").textContent=job.title;
   document.getElementById("viewerJobId").textContent=job.jobId;
@@ -249,6 +254,8 @@ function closeViewer(){
   animationSelect.disabled=true;
   playButton.disabled=true;
   animationPlaying=false;
+  activeManifest=null;
+  pendingAnimationClip=null;
   const refImg=document.getElementById("viewerReference");
   refImg.hidden=true;
   refImg.removeAttribute("src");
@@ -262,7 +269,9 @@ viewer.addEventListener("load",()=>{
   animationSelect.disabled=clips.length===0;
   playButton.disabled=clips.length===0;
   if(clips.length){
-    const preferred=clips.find(x=>/idle|breath/i.test(x))||clips[0];
+    const requested=pendingAnimationClip&&clips.includes(pendingAnimationClip)?pendingAnimationClip:null;
+    const preferred=requested||clips.find(x=>/zombie.*idle|idle|breath/i.test(x))||clips[0];
+    pendingAnimationClip=null;
     animationSelect.value=preferred;
     viewer.animationName=preferred;
     try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause animation";}
@@ -428,6 +437,32 @@ async function loadLibraries(){
   ]);
   libraryCache={animations,audio,addons};
   return libraryCache;
+}
+function animationBankFor(item){
+  if(!activeManifest||!item)return null;
+  const banks=activeManifest.animation_banks||{};
+  return banks[item.source]||null;
+}
+function playOrSwitchAnimation(item){
+  if(!item||!item.clip)return false;
+  const clips=Array.isArray(viewer.availableAnimations)?viewer.availableAnimations:[];
+  if(clips.includes(item.clip)){
+    animationSelect.value=item.clip;
+    viewer.animationName=item.clip;
+    try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause animation";}catch(_){}
+    return true;
+  }
+  const bank=animationBankFor(item);
+  if(bank&&bank.model&&activeJob){
+    pendingAnimationClip=item.clip;
+    const url=`${MODEL_ROOT}/${encodeURIComponent(activeJob.jobId)}/${encodeURIComponent(bank.model)}`;
+    loading.hidden=false;
+    viewer.src=url;
+    download.href=url;
+    download.download=`${activeJob.jobId}-${item.source||"animation-bank"}.glb`;
+    return true;
+  }
+  return false;
 }
 function availabilityBadge(item){
   const a=item.availability||"local";
@@ -653,14 +688,10 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
     if(kind==="animation" && item.availability!=="local"){
       document.getElementById("packageStatus").textContent="Added to plan. This clip still needs skeleton mapping/ingest, so Hayuya will not mark the package game-ready yet.";
     }else if(kind==="animation" && item.clip){
-      const clips=Array.isArray(viewer.availableAnimations)?viewer.availableAnimations:[];
-      if(clips.includes(item.clip)){
-        animationSelect.value=item.clip;
-        viewer.animationName=item.clip;
-        try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause animation";}catch(_){}
+      if(playOrSwitchAnimation(item)){
         document.getElementById("packageStatus").textContent="Applied to live preview: "+item.label;
       }else{
-        document.getElementById("packageStatus").textContent="Added to recipe. Build will retarget/apply: "+item.label;
+        document.getElementById("packageStatus").textContent="Added to recipe. Hayuya does not have this animation bank on the model yet.";
       }
     }else if(kind==="mocap" && item.availability!=="local"){
       document.getElementById("packageStatus").textContent="Added to plan. External motion must be ingested/licensed before package build.";
