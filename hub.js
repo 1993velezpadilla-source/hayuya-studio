@@ -160,6 +160,11 @@ async function loadPreviewMetadata(job){
 
   try{
     const manifest=await fetchJson(manifestUrlFor(job));
+    if(refImg.hidden && manifest.source && !/^https?:/i.test(manifest.source)){
+      refImg.onload=()=>{refImg.hidden=false;refEmpty.hidden=true;};
+      refImg.onerror=()=>{};
+      refImg.src=repoFileUrl(manifest.source);
+    }
     const gate=manifest.quality_gate;
     if(gate && gate.passed===true){
       qa.className="qa-card pass";
