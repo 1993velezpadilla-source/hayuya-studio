@@ -467,6 +467,7 @@ function playOrSwitchAnimation(item){
 function availabilityBadge(item){
   const a=item.availability||"local";
   if(a==="local")return '<span class="lib-badge local">LOCAL / ONE TAP</span>';
+  if(a==="local_library")return '<span class="lib-badge local">LOCAL LIBRARY</span>';
   if(a==="local_mapping_pending")return '<span class="lib-badge review">LOCAL / RETARGET</span>';
   if(a==="external_download_required")return '<span class="lib-badge external">FREE / EXTERNAL</span>';
   if(a==="external_license_review")return '<span class="lib-badge review">LICENSE REVIEW</span>';
@@ -534,7 +535,8 @@ function renderAnimationCatalog(data){
           item.count?String(item.count)+" clips":"",
           item.format?(Array.isArray(item.format)?item.format.join("/"):item.format):""
         ].filter(Boolean).join(" · ");
-        const oneTap=item.availability==="local";
+        const oneTap=item.availability==="local" && !!item.clip && item.one_tap_ready!==false;
+        const canSelect=!!item.clip || kind==="mocap";
         const buttonLabel=oneTap?"One tap apply":"Add to plan";
         const search=searchableText(item.label,item.source,item.performer,item.clip,item.categories,cat.label,group.label);
         return '<article class="library-card" data-search="'+esc(search)+'" data-ready="'+(oneTap?"1":"0")+'">'
@@ -544,7 +546,7 @@ function renderAnimationCatalog(data){
           +(item.license_note?'<div class="library-note">'+esc(item.license_note)+'</div>':"")
           +(item.note?'<div class="library-note">'+esc(item.note)+'</div>':"")
           +'<div class="library-card-actions">'
-          +'<button data-library-kind="'+kind+'" data-library-id="'+esc(item.id)+'" data-default-label="'+buttonLabel+'">'+buttonLabel+'</button>'
+          +(canSelect?'<button data-library-kind="'+kind+'" data-library-id="'+esc(item.id)+'" data-default-label="'+buttonLabel+'">'+buttonLabel+'</button>':"")
           +(item.source_url?'<a href="'+esc(item.source_url)+'" target="_blank" rel="noreferrer">Source</a>':"")
           +'</div></article>';
       }).join("");
