@@ -638,6 +638,20 @@ function renderHayuyaAuto(spec,research){
   }else if(profile==="weapon.firearm"){
     planText="Firearm family: "+currentFamily+". If ambiguous, HAYUYA researches identity/mechanism online, then requires model-part proof before GAME READY.";
   }
+  const liveResearch=activeManifest&&activeManifest.research||null;
+  let liveResearchHtml='<div class="library-note-block">'+esc((research.online_adapters||[]).map(x=>x.id+" · "+x.role).join(" · "))+'</div>';
+  if(liveResearch){
+    const sources=(liveResearch.sources||[]).map(src=>src.url
+      ? '<a href="'+esc(src.url)+'" target="_blank" rel="noreferrer">'+esc(src.title||src.url)+'</a>'
+      : esc(src.title||"source")
+    ).join(" · ");
+    liveResearchHtml='<article class="library-card">'
+      +'<div class="library-card-top"><strong>Latest Research</strong><span class="lib-badge '+(Number(liveResearch.confidence||0)>=0.72?"local":"review")+'">'+Math.round(Number(liveResearch.confidence||0)*100)+'%</span></div>'
+      +'<div class="library-meta">Family: '+esc(liveResearch.inferred_weapon_family||"n/a")+'</div>'
+      +(sources?'<div class="library-card-actions">'+sources+'</div>':"")
+      +((liveResearch.warnings||[]).length?'<div class="library-note">'+esc((liveResearch.warnings||[]).join(" · "))+'</div>':"")
+      +'</article>';
+  }
   document.getElementById("hayuyaAutoPanel").innerHTML=
     '<section class="library-section"><h3>Auto Motion Brain</h3>'
     +'<article class="library-card profile-card '+(enabled?"profile-selected":"")+'" data-search="hayuya auto automatic research self evaluate" data-ready="1">'
@@ -649,9 +663,7 @@ function renderHayuyaAuto(spec,research){
     +'<button data-motion-mode="manual">'+(!enabled?"Selected ✓":"Manual override")+'</button>'
     +'</div></article></section>'
     +'<section class="library-section"><h3>Evidence Priority</h3><div class="library-note-block"><div class="character-status-row">'+evidence+'</div></div></section>'
-    +'<section class="library-section"><h3>Online Research</h3><div class="library-note-block">'
-    +esc((research.online_adapters||[]).map(x=>x.id+" · "+x.role).join(" · "))
-    +'</div></section>';
+    +'<section class="library-section"><h3>Online Research</h3>'+liveResearchHtml+'</section>';
 }
 function renderAssetProfiles(data){
   const current=editorRecipe&&editorRecipe.asset_profile||"auto";
