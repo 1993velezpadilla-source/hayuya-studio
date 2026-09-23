@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#080a0f">
   <title>HAYUYA Hub</title>
   <link rel="stylesheet" href="./hub.css">
+  <script type="module" src="https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js"></script>
 </head>
 <body>
   <main class="shell">
@@ -45,10 +46,47 @@
     </section>
 
     <section class="note">
-      <strong>¿Por qué un modelo dice WAITING?</strong>
-      <span>No está dañado. Significa que las GPUs están ocupadas. Con más runners GPU, más modelos corren a la misma vez.</span>
+      <strong>Preview 3D directo</strong>
+      <span>Cuando un trabajo está DONE, tócalo para abrir el modelo aquí mismo. Puedes rotarlo, hacer zoom, pantalla completa, guardar una foto y bajar el GLB sin entrar a GitHub.</span>
     </section>
   </main>
+
+  <div id="viewerModal" class="viewer-modal" aria-hidden="true">
+    <div class="viewer-sheet" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
+      <div class="viewer-bar">
+        <div class="viewer-heading">
+          <div class="owner">HAYUYA PREVIEW</div>
+          <div id="viewerTitle" class="viewer-title">Modelo 3D</div>
+          <div id="viewerJobId" class="jobid"></div>
+        </div>
+        <button id="viewerClose" class="viewer-close" aria-label="Cerrar preview">✕</button>
+      </div>
+
+      <div class="viewer-stage" id="viewerStage">
+        <model-viewer
+          id="modelViewer"
+          camera-controls
+          touch-action="pan-y"
+          auto-rotate
+          shadow-intensity="1"
+          exposure="1"
+          loading="eager"
+          reveal="auto">
+        </model-viewer>
+        <div id="viewerLoading" class="viewer-loading">Cargando modelo 3D…</div>
+        <div id="viewerError" class="viewer-error" hidden>No pude cargar este modelo todavía.</div>
+      </div>
+
+      <div class="viewer-actions">
+        <button id="viewerReset">Reset view</button>
+        <button id="viewerRotate">Auto rotate</button>
+        <button id="viewerFullscreen">Fullscreen</button>
+        <button id="viewerPhoto">Save photo</button>
+        <a id="viewerDownload" download>Download GLB</a>
+      </div>
+      <div class="viewer-help">Arrastra con un dedo para rotar · pinch para zoom · dos dedos para mover.</div>
+    </div>
+  </div>
 
   <script src="./hub.js"></script>
 </body>
