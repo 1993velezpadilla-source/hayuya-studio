@@ -3,9 +3,11 @@ const WORKFLOW="hayuya-queue.yml";
 const BRANCH="art/hayuya-monster-v1";
 const ACTIONS_API=`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?branch=${encodeURIComponent(BRANCH)}&per_page=40`;
 const HUB_API=`https://api.github.com/repos/${REPO}/issues/55/comments?per_page=100`;
+const MODEL_ROOT=`https://raw.githubusercontent.com/${REPO}/refs/heads/${BRANCH}/hayuya/models`;
 
 let jobs=[];
 let activeFilter="all";
+let activeJob=null;
 
 function parseTitle(run){
   let text=(run.display_title||"").replace(/^HAYUYA\s*•\s*/i,"").trim();
@@ -42,6 +44,9 @@ function age(iso){
   return `${Math.floor(sec/86400)}d ago`;
 }
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));}
+function modelUrlFor(job){
+  return `${MODEL_ROOT}/${encodeURIComponent(job.jobId)}/model.glb`;
+}
 function render(){
   const list=document.getElementById("jobs");
   const counts={running:0,waiting:0,done:0,failed:0};
@@ -50,7 +55,7 @@ function render(){
 
   const visible=jobs.filter(j=>activeFilter==="all"||j.state===activeFilter);
   list.innerHTML=visible.length?visible.map(j=>`
-    <a class="job" href="${j.url}" target="_blank" rel="noopener">
+    <button class="job" type="button" data-jobid="${esc(j.jobId)}">
       <div class="job-top">
         <div style="min-width:0">
           <div class="owner">${esc(j.owner)}</div>
@@ -61,9 +66,9 @@ function render(){
       </div>
       <div class="meta">
         <span>${j.runNumber==="hub"?"HAYUYA Hub":"Action #"+j.runNumber}</span>
-        <span>${age(j.createdAt)}</span>
+        <span>${j.state==="done"?"Tap → 3D Preview":age(j.createdAt)}</span>
       </div>
-    </a>`).join(""):`<div class="empty">No hay trabajos en esta vista.</div>`;
+    </button>`).join(""):`<div class="empty">No hay trabajos en esta vista.</div>`;
 }
 async function fetchJson(url){
   const res=await fetch(url,{headers:{"Accept":"application/vnd.github+json"},cache:"no-store"});
@@ -102,6 +107,86 @@ async function load(){
     document.getElementById("jobs").innerHTML=`<div class="empty">No pude leer GitHub ahora mismo: ${esc(err.message)}</div>`;
   }finally{btn.disabled=false}
 }
+
+const modal=document.getElementById("viewerModal");
+const viewer=document.getElementById("modelViewer");
+const loading=document.getElementById("viewerLoading");
+const errorBox=document.getElementById("viewerError");
+const download=document.getElementById("viewerDownload");
+
+function openViewer(job){
+  if(job.state!=="done") return;
+  activeJob=job;
+  const url=modelUrlFor(job);
+  document.getElementById("viewerTitle").textContent=job.title;
+  document.getElementById("viewerJobId").textContent=job.jobId;
+  loading.hidden=false;
+  errorBox.hidden=true;
+  viewer.removeAttribute("src");
+  viewer.src=url;
+  download.href=url;
+  download.download=`${job.jobId}.glb`;
+  modal.classList.add("open");
+  modal.setAttribute("aria-hidden","false");
+  document.body.classList.add("modal-open");
+}
+function closeViewer(){
+  modal.classList.remove("open");
+  modal.setAttribute("aria-hidden","true");
+  document.body.classList.remove("modal-open");
+  viewer.removeAttribute("src");
+  activeJob=null;
+}
+viewer.addEventListener("load",()=>{loading.hidden=true;errorBox.hidden=true;});
+viewer.addEventListener("error",()=>{loading.hidden=true;errorBox.hidden=false;});
+
+document.getElementById("jobs").addEventListener("click",e=>{
+  const card=e.target.closest(".job[data-jobid]");
+  if(!card)return;
+  const job=jobs.find(j=>j.jobId===card.dataset.jobid);
+  if(job) openViewer(job);
+});
+document.getElementById("viewerClose").addEventListener("click",closeViewer);
+modal.addEventListener("click",e=>{if(e.target===modal)closeViewer();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&modal.classList.contains("open"))closeViewer();});
+
+document.getElementById("viewerReset").addEventListener("click",()=>{
+  viewer.cameraOrbit="auto auto auto";
+  viewer.cameraTarget="auto auto auto";
+  if(typeof viewer.jumpCameraToGoal==="function") viewer.jumpCameraToGoal();
+});
+document.getElementById("viewerRotate").addEventListener("click",e=>{
+  if(viewer.hasAttribute("auto-rotate")){
+    viewer.removeAttribute("auto-rotate");
+    e.currentTarget.textContent="Start rotate";
+  }else{
+    viewer.setAttribute("auto-rotate","");
+    e.currentTarget.textContent="Auto rotate";
+  }
+});
+document.getElementById("viewerFullscreen").addEventListener("click",async()=>{
+  const stage=document.getElementById("viewerStage");
+  try{
+    if(!document.fullscreenElement) await stage.requestFullscreen();
+    else await document.exitFullscreen();
+  }catch(_){}
+});
+document.getElementById("viewerPhoto").addEventListener("click",async()=>{
+  if(!activeJob)return;
+  try{
+    const data=viewer.toDataURL("image/png");
+    const a=document.createElement("a");
+    a.href=data;
+    a.download=`${activeJob.jobId}-preview.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }catch(err){
+    errorBox.hidden=false;
+    errorBox.textContent="No pude guardar la foto en este navegador. Usa el screenshot del teléfono.";
+  }
+});
+
 document.getElementById("refresh").addEventListener("click",load);
 document.getElementById("filters").addEventListener("click",e=>{
   const b=e.target.closest("button[data-filter]");if(!b)return;
