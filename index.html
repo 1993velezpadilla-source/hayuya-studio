@@ -16,7 +16,10 @@
         <h1>Hub</h1>
         <p>Una sola pantalla para Christian, sus agentes y Félix.</p>
       </div>
-      <button id="refresh" class="refresh">Refresh</button>
+      <div class="hero-actions">
+        <button id="newModel" class="edit-primary">+ New Model</button>
+        <button id="refresh" class="refresh">Refresh</button>
+      </div>
     </header>
 
     <section class="how">
@@ -52,6 +55,73 @@
       <span>Cuando un trabajo está DONE, tócalo para abrir el modelo aquí mismo. Puedes rotarlo, hacer zoom, pantalla completa, guardar una foto y bajar el GLB sin entrar a GitHub.</span>
     </section>
   </main>
+
+  <div id="creatorModal" class="editor-modal creator-modal" aria-hidden="true">
+    <div class="creator-shell" role="dialog" aria-modal="true" aria-labelledby="creatorTitle">
+      <header class="editor-header">
+        <div>
+          <div class="owner">HAYUYA GENERATOR</div>
+          <div id="creatorTitle" class="editor-title">New 3D Model</div>
+          <div class="jobid">Image → Hero Master → profile-specific postprocess</div>
+        </div>
+        <button id="creatorClose" class="viewer-close" aria-label="Cerrar generator">✕</button>
+      </header>
+      <section class="creator-body">
+        <div class="creator-grid">
+          <label>Title<input id="createTitle" type="text" placeholder="Candyland Zombie"></label>
+          <label>Asset Type
+            <select id="createAssetProfile">
+              <option value="auto">Auto Detect</option>
+              <option value="character.humanoid">Humanoid Character</option>
+              <option value="character.creature">Creature / Monster</option>
+              <option value="weapon.firearm">Firearm</option>
+              <option value="weapon.melee">Melee Weapon</option>
+              <option value="prop.mechanical">Mechanical Prop</option>
+              <option value="vehicle">Vehicle</option>
+              <option value="foliage.grass">Grass / Small Foliage</option>
+              <option value="foliage.tree">Tree / Large Plant</option>
+              <option value="prop.static">Static Prop</option>
+              <option value="environment.modular">Environment / Modular</option>
+            </select>
+          </label>
+          <label id="createWeaponFamilyWrap" hidden>Firearm Family
+            <select id="createWeaponFamily">
+              <option value="auto">Auto / Detect</option>
+              <option value="handgun_semiauto">Semi-auto Pistol</option>
+              <option value="revolver">Revolver</option>
+              <option value="shotgun_pump_tube">Pump / Tube Shotgun</option>
+              <option value="shotgun_semiauto_tube">Semi-auto Shotgun</option>
+              <option value="shotgun_break_open">Break-action Shotgun</option>
+              <option value="rifle_magazine">Rifle / SMG / Carbine</option>
+              <option value="rifle_bolt_action">Bolt-action Rifle</option>
+              <option value="lmg_beltfed">Belt-fed LMG</option>
+              <option value="launcher">Launcher</option>
+            </select>
+          </label>
+          <label>Build Quality
+            <select id="createQuality">
+              <option value="standard">Standard · 2K</option>
+              <option value="high" selected>High · target 4K</option>
+              <option value="ultra">Ultra · target 8K / best available</option>
+            </select>
+          </label>
+        </div>
+        <label class="creator-check"><input id="createAnimation" type="checkbox" checked> Prepare profile-compatible animation/motion</label>
+        <div class="creator-files">
+          <label class="creator-drop">Primary / Front Reference<input id="createPrimary" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <label class="creator-drop">Extra Geometry Views<input id="createViews" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+          <label class="creator-drop">Detail / Face / Material Closeups<input id="createDetails" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+        </div>
+        <div class="creator-note">HAYUYA keeps geometry views separate from closeups so a face/material crop cannot warp the whole object. Images are phone-compressed only when necessary; the server writes one atomic GitHub commit so the queue starts once.</div>
+        <div id="creatorPreviewList" class="creator-preview-list"></div>
+        <div class="package-actions">
+          <button id="creatorCancel">Cancel</button>
+          <button id="creatorSubmit" class="edit-primary">Generate in HAYUYA</button>
+        </div>
+        <div id="creatorStatus" class="package-status">Ready.</div>
+      </section>
+    </div>
+  </div>
 
   <div id="viewerModal" class="viewer-modal" aria-hidden="true">
     <div class="viewer-sheet" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
