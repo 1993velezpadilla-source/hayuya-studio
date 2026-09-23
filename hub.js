@@ -449,14 +449,21 @@ function refreshLibrarySelectedStates(){
     btn.textContent=on?"Added ✓":(btn.dataset.defaultLabel||"Add");
   });
 }
+async function fetchJsonOptional(url,fallback){
+  try{return await fetchJson(url);}catch(_){return fallback;}
+}
 async function loadLibraries(){
   if(libraryCache)return libraryCache;
-  const [animations,audio,addons]=await Promise.all([
+  const [animations,audio,addons,assetProfiles,weapons,motion,weaponInventory]=await Promise.all([
     fetchJson(repoFileUrl("hayuya/library/zombie_animations.json")),
     fetchJson(repoFileUrl("hayuya/library/zombie_audio.json")),
-    fetchJson(repoFileUrl("hayuya/library/character_addons.json"))
+    fetchJson(repoFileUrl("hayuya/library/character_addons.json")),
+    fetchJson(repoFileUrl("hayuya/standards/hayuya_asset_profiles_v1.json")),
+    fetchJson(repoFileUrl("hayuya/library/weapon_animations.json")),
+    fetchJson(repoFileUrl("hayuya/library/procedural_motion.json")),
+    fetchJsonOptional(repoFileUrl("hayuya/weapon_library/quaternius-animated-guns/inventory.json"),{assets:[]})
   ]);
-  libraryCache={animations,audio,addons};
+  libraryCache={animations,audio,addons,assetProfiles,weapons,motion,weaponInventory};
   return libraryCache;
 }
 function animationBankFor(item){
