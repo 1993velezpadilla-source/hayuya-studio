@@ -598,7 +598,7 @@ async function fetchJsonOptional(url,fallback){
 }
 async function loadLibraries(){
   if(libraryCache)return libraryCache;
-  const [animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,freeWeaponInventory,weaponSpec,autoMotion,researchSpec]=await Promise.all([
+  const [animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,freeWeaponInventory,zombiePreviewInventory,weaponSpec,autoMotion,researchSpec]=await Promise.all([
     fetchJson(repoFileUrl("hayuya/library/zombie_animations.json")),
     fetchJson(repoFileUrl("hayuya/library/zombie_audio.json")),
     fetchJson(repoFileUrl("hayuya/library/character_addons.json")),
@@ -607,11 +607,12 @@ async function loadLibraries(){
     fetchJson(repoFileUrl("hayuya/library/procedural_motion.json")),
     fetchJsonOptional(repoFileUrl("hayuya/weapon_library/quaternius-animated-guns/inventory.json"),{assets:[]}),
     fetchJsonOptional(repoFileUrl("hayuya/weapon_library/free-source-previews/inventory.json"),{assets:[]}),
+    fetchJsonOptional(repoFileUrl("hayuya/animation_library/zombie-preview-models/inventory.json"),{assets:[]}),
     fetchJson(repoFileUrl("hayuya/standards/hayuya_weapon_animation_v1.json")),
     fetchJson(repoFileUrl("hayuya/standards/hayuya_auto_motion_v1.json")),
     fetchJson(repoFileUrl("hayuya/standards/hayuya_research_sources_v1.json"))
   ]);
-  libraryCache={animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,freeWeaponInventory,weaponSpec,autoMotion,researchSpec};
+  libraryCache={animations,audio,addons,assetProfiles,weapons,motion,weaponInventory,freeWeaponInventory,zombiePreviewInventory,weaponSpec,autoMotion,researchSpec};
   return libraryCache;
 }
 function animationBankFor(item){
@@ -695,7 +696,7 @@ function playActiveAudio(){
   audioPreviewLabel.textContent=activeAudioPoolLabel+" · "+(activeAudioIndex+1)+"/"+total+" · "+file.split("/").pop();
   audioPreview.play().catch(()=>{});
 }
-function renderAnimationCatalog(data){
+function renderAnimationCatalog(data,previewInventory){
   libraryIndex.clear();
   const basic=(data.groups||[]).find(g=>g.id==="basic");
   const mocap=(data.groups||[]).find(g=>g.id==="real_mocap");
@@ -734,8 +735,29 @@ function renderAnimationCatalog(data){
     }).join("");
   };
 
+  const localZombiePreviews=((previewInventory&&previewInventory.assets)||[]).map(asset=>{
+    const id="zpreview_"+asset.id;
+    const item={
+      id,
+      label:asset.label||asset.id,
+      source:asset.source_pack||"CC0",
+      availability:"local",
+      preview_model:asset.preview_model,
+      actions:asset.actions||[],
+      one_tap_ready:false
+    };
+    registerLibraryItem("animation",item,{category:"local_model_previews",categoryLabel:"Local animated model previews"});
+    return '<article class="library-card" data-search="'+esc(searchableText(item.label,item.source,item.actions))+'" data-ready="1">'
+      +'<div class="library-card-top"><strong>'+esc(item.label)+'</strong><span class="lib-badge local">LOCAL MODEL</span></div>'
+      +'<div class="library-meta">'+esc(item.source)+(item.actions.length?' · '+esc(item.actions.length)+' clips':"")+'</div>'
+      +(item.actions.length?'<div class="library-note">'+esc(item.actions.slice(0,10).join(", "))+(item.actions.length>10?"…":"")+'</div>':"")
+      +'<div class="library-card-actions"><button class="animation-preview-button" data-zombie-preview-model="'+esc(item.preview_model)+'">▶ Preview model</button></div>'
+      +'</article>';
+  }).join("");
+
   document.getElementById("zombieAnimationLibrary").innerHTML=
     renderGroup(basic,"animation")
+    +'<section class="library-section"><h3>Local Animated Model Previews</h3>'+(localZombiePreviews||'<div class="library-empty">Building local zombie previews…</div>')+'</section>'
     +'<section class="library-section"><h3>CC0 Expansion</h3><div class="library-note-block">Free expansion packs selected for ingestion into the one-tap library.</div></section>'
     +renderGroup(cc0,"animation");
   document.getElementById("mocapLibrary").innerHTML=renderGroup(mocap,"mocap");
@@ -1005,7 +1027,7 @@ async function openEditor(){
     const libs=await loadLibraries();
     renderAssetProfiles(libs.assetProfiles);
     renderHayuyaAuto(libs.autoMotion,libs.researchSpec);
-    renderAnimationCatalog(libs.animations);
+    renderAnimationCatalog(libs.animations,libs.zombiePreviewInventory);
     renderWeaponCatalog(libs.weapons,libs.weaponInventory,libs.weaponSpec,libs.freeWeaponInventory);
     renderMotionCatalog(libs.motion);
     renderAudioCatalog(libs.audio);
@@ -1081,6 +1103,14 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
     renderRecipeSummary();
     applyEditorFilter();
     document.getElementById("packageStatus").textContent="Asset profile: "+editorRecipe.asset_profile;
+    return;
+  }
+  const zombieModelPreview=e.target.closest("[data-zombie-preview-model]");
+  if(zombieModelPreview){
+    editorPendingAnimationClip=null;
+    editorPendingAutoFirst=true;
+    setEditorPreviewStatus("Loading zombie model preview…");
+    editorViewer.src=repoFileUrl(zombieModelPreview.dataset.zombiePreviewModel);
     return;
   }
   const weaponPreview=e.target.closest("[data-weapon-preview-model]");
