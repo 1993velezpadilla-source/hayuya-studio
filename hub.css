@@ -16,3 +16,4 @@
 .audio-preview-controls button:disabled{opacity:.35}
 .audio-preview-dock audio{grid-column:1/-1;width:100%;margin:0!important;height:38px}
 @media(max-width:680px){.editor-tools{grid-template-columns:1fr;top:-8px;padding:8px 0}.audio-preview-dock{bottom:-8px;grid-template-columns:1fr auto}}
+.recipe-bank{border:1px solid var(--line);background:#0f151f;border-radius:12px;padding:9px 10px;font-size:9px;font-weight:850;color:var(--muted)}.recipe-bank.pass{color:var(--green);border-color:rgba(78,233,138,.2)}.recipe-bank.warn{color:var(--yellow);border-color:rgba(255,203,98,.2)}
