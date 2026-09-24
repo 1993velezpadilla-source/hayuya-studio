@@ -393,6 +393,9 @@ let editorQuickSection="asset";
 let editorQuickAudioFiles=[];
 let editorQuickAudioIndex=0;
 let editorQuickAudioLabel="";
+let editorQuickAudioFailures=0;
+let fxPreviewFrame=0;
+let fxPreviewStarted=0;
 
 function setEditorPreviewStatus(text){
   if(editorPreviewStatus)editorPreviewStatus.textContent=text||"Ready.";
@@ -432,6 +435,43 @@ function quickLocalAvailability(item){
   const a=String(item&&item.availability||"local");
   return ["local","local_library"].includes(a);
 }
+function zombieMotionFamily(item,hit){
+  const clip=String(item&&item.clip||"").toLowerCase(),category=String(hit&&hit.categoryLabel||"").toLowerCase();
+  if(/zombie_(idle|walk|scratch)/.test(clip))return "Zombie · Recommended";
+  if(/crouch|crawl/.test(clip)||/crawler/.test(category))return "Crawlers";
+  if(/death|die|collapse/.test(clip)||/death/.test(category))return "Deaths";
+  if(/hit|knockback|pain/.test(clip)||/hit/.test(category))return "Hit Reactions";
+  if(/attack|scratch|punch|melee|hook/.test(clip)||/attack/.test(category))return "Attacks";
+  if(/sprint|jog|run/.test(clip)||/run|chase/.test(category))return "Chase";
+  if(/walk/.test(clip)||/walking/.test(category))return "Walk / Shamble";
+  if(/idle/.test(clip))return "Idles";
+  return "Generic / Utility";
+}
+function friendlyMotionLabel(item,hit){
+  const clip=String(item&&item.clip||"");
+  const direct={
+    "Zombie_Idle_Loop":"Zombie Idle",
+    "Zombie_Walk_Fwd_Loop":"Zombie Shamble Forward",
+    "Zombie_Scratch":"Zombie Scratch Attack",
+    "Crouch_Fwd_Loop":"Crawler Forward",
+    "Crouch_Idle_Loop":"Crawler Idle",
+    "Death01":"Zombie Death / Collapse",
+    "Hit_Chest":"Hit Reaction · Chest",
+    "Hit_Head":"Hit Reaction · Head",
+    "Hit_Knockback":"Hit Reaction · Knockback",
+    "Hit_Knockback_RM":"Hit Reaction · Knockback (Root Motion)",
+    "Sprint_Loop":"Chase · Sprint",
+    "Jog_Fwd_Loop":"Chase · Jog Forward",
+    "Walk_Loop":"Shamble / Walk"
+  };
+  if(direct[clip])return direct[clip];
+  const base=String(item&&item.label||clip||item&&item.id||"Motion").replace(/\s*·\s*Loop$/i,"").replace(/\bFwd\b/gi,"Forward").replace(/([a-z])([A-Z])/g,"$1 $2");
+  return base+(clip.toLowerCase().includes("loop")?" · Loop":"");
+}
+function zombieFamilyOrder(name){
+  const order=["Zombie · Recommended","Crawlers","Walk / Shamble","Chase","Attacks","Hit Reactions","Deaths","Idles","Generic / Utility"];
+  const i=order.indexOf(name);return i<0?99:i;
+}
 function quickEntriesFor(section){
   const rows=[];
   if(section==="asset"){
@@ -444,7 +484,7 @@ function quickEntriesFor(section){
     for(const [key,hit] of libraryIndex){
       if(hit.kind!=="animation"||!hit.item||!hit.item.clip)continue;
       if(hit.item.availability!=="local")continue;
-      rows.push({key,kind:"animation",item:hit.item,hit});
+      rows.push({key,kind:"animation",item:hit.item,hit,family:zombieMotionFamily(hit.item,hit)});
     }
   }else if(section==="weapon"){
     for(const [key,hit] of libraryIndex){
@@ -487,7 +527,10 @@ function quickEntriesFor(section){
     ];
     sourceItems.forEach(x=>rows.push({key:"source:"+x.id,kind:"source",item:x}));
   }
-  rows.sort((a,b)=>String(a.item.label||a.item.id).localeCompare(String(b.item.label||b.item.id)));
+  rows.sort((a,b)=>{
+    if(section==="zombie"){const f=zombieFamilyOrder(a.family)-zombieFamilyOrder(b.family);if(f)return f;return friendlyMotionLabel(a.item,a.hit).localeCompare(friendlyMotionLabel(b.item,b.hit));}
+    return String(a.item.label||a.item.id).localeCompare(String(b.item.label||b.item.id));
+  });
   return rows;
 }
 function currentQuickEntry(){
@@ -521,14 +564,16 @@ function updateQuickCopy(){
   editorQuickState.textContent=editorQuickSection==="sources"?"LOCAL ARCHIVES":"LOCAL-FIRST";
 }
 function populateQuickSelector(section){
-  editorQuickSection=section||"asset";
-  updateQuickCopy();
-  const entries=quickEntriesFor(editorQuickSection);
-  const previous=editorPreviewSelect.value;
-  editorPreviewSelect.innerHTML='<option value="">'+(editorQuickSection==="package"?"Build controls below…":"Choose available item…")+'</option>'
-    +entries.map(x=>'<option value="'+esc(x.key)+'">'+esc(x.item.label||x.item.id)+'</option>').join("");
-  if(entries.some(x=>x.key===previous))editorPreviewSelect.value=previous;
-  else if(entries.length)editorPreviewSelect.value=entries[0].key;
+  editorQuickSection=section||"asset";updateQuickCopy();
+  const entries=quickEntriesFor(editorQuickSection),previous=editorPreviewSelect.value;
+  let options="<option value=\"\">"+(editorQuickSection==="package"?"Build controls below…":"Choose available item…")+"</option>";
+  if(editorQuickSection==="zombie"){
+    const families=new Map();
+    for(const entry of entries){const family=entry.family||"Generic / Utility";if(!families.has(family))families.set(family,[]);families.get(family).push(entry);}
+    for(const [family,items] of families){options+="<optgroup label=\""+esc(family)+"\">"+items.map(x=>"<option value=\""+esc(x.key)+"\">"+esc(friendlyMotionLabel(x.item,x.hit))+"</option>").join("")+"</optgroup>";}
+  }else options+=entries.map(x=>"<option value=\""+esc(x.key)+"\">"+esc(x.item.label||x.item.id)+"</option>").join("");
+  editorPreviewSelect.innerHTML=options;
+  if(entries.some(x=>x.key===previous))editorPreviewSelect.value=previous;else if(entries.length)editorPreviewSelect.value=entries[0].key;
   editorPreviewSelect.disabled=editorQuickSection==="package"||entries.length===0;
   updateQuickSelectionUi();
 }
@@ -545,7 +590,9 @@ function updateQuickSelectionUi(){
     setEditorPreviewStatus(section==="package"?"Build controls ready.":"Choose an item.");
     return;
   }
+  const displayLabel=entry.kind==="animation"?friendlyMotionLabel(entry.item,entry.hit):(entry.item.label||entry.item.id);
   const meta=[
+    entry.kind==="animation"?(entry.family||"Motion"):"",
     entry.item.source||"",
     entry.item.clip||"",
     entry.hit&&entry.hit.categoryLabel||"",
@@ -571,23 +618,38 @@ function quickPayload(entry){
   };
 }
 function playQuickAudio(item){
-  editorQuickAudioFiles=Array.isArray(item&&item.files)?item.files.filter(Boolean):[];
-  editorQuickAudioIndex=0;
-  editorQuickAudioLabel=item&&item.label||"";
-  playQuickAudioIndex();
+  editorQuickAudioFiles=Array.isArray(item&&item.files)?item.files.filter(Boolean):[];editorQuickAudioIndex=0;editorQuickAudioLabel=item&&item.label||"Audio";editorQuickAudioFailures=0;playQuickAudioIndex();
 }
+function humanAudioFile(file){return String(file||"").split("/").pop().replace(/\.[^.]+$/,"").replace(/[_-]+/g," ").replace(/\s+/g," ").trim();}
 function playQuickAudioIndex(){
-  const total=editorQuickAudioFiles.length;
-  if(!total){
-    editorQuickAudioPlayer.removeAttribute("src");
-    setEditorPreviewStatus(editorQuickAudioLabel+" · no local preview file.");
-    return;
-  }
-  editorQuickAudioIndex=(editorQuickAudioIndex+total)%total;
-  const file=editorQuickAudioFiles[editorQuickAudioIndex];
-  editorQuickAudioPlayer.src=repoFileUrl(file);
-  editorQuickAudioPlayer.play().catch(()=>{});
-  setEditorPreviewStatus(editorQuickAudioLabel+" · "+(editorQuickAudioIndex+1)+"/"+total);
+  const total=editorQuickAudioFiles.length;editorQuickAudioPrev.disabled=total<2;editorQuickAudioNext.disabled=total<2;
+  if(!total){editorQuickAudioPlayer.pause();editorQuickAudioPlayer.removeAttribute("src");setEditorPreviewStatus(editorQuickAudioLabel+" · no local preview file.");return;}
+  editorQuickAudioIndex=(editorQuickAudioIndex+total)%total;const file=editorQuickAudioFiles[editorQuickAudioIndex];
+  editorQuickAudioPlayer.pause();editorQuickAudioPlayer.src=repoFileUrl(file);editorQuickAudioPlayer.load();
+  setEditorPreviewStatus("Audio · "+editorQuickAudioLabel+" · "+(editorQuickAudioIndex+1)+"/"+total+" · "+humanAudioFile(file));
+  const p=editorQuickAudioPlayer.play();if(p&&typeof p.catch==="function")p.catch(err=>{if(err&&err.name==="NotAllowedError")setEditorPreviewStatus("Audio ready · tap Play in the audio control if browser autoplay is blocked.");});
+}
+function handleQuickAudioError(){
+  const total=editorQuickAudioFiles.length;if(!total)return;editorQuickAudioFailures+=1;
+  if(editorQuickAudioFailures<total){editorQuickAudioIndex=(editorQuickAudioIndex+1)%total;setEditorPreviewStatus("Audio file unavailable · trying next sound…");playQuickAudioIndex();}
+  else{setEditorPreviewStatus("Audio preview unavailable for this pool in this browser.");editorQuickAudioFailures=0;}
+}
+editorQuickAudioPlayer.addEventListener("loadeddata",()=>{editorQuickAudioFailures=0;});
+editorQuickAudioPlayer.addEventListener("error",handleQuickAudioError);
+
+function stopFxPreview(){
+  if(fxPreviewFrame){cancelAnimationFrame(fxPreviewFrame);fxPreviewFrame=0;}
+  editorViewer.removeAttribute("auto-rotate");editorViewer.orientation="0deg 0deg 0deg";fxPreviewStarted=0;
+}
+function runFxPreview(item){
+  stopFxPreview();const id=String(item&&item.id||""),system=String(item&&item.system||""),params=item&&item.params||{};
+  if(/spin|rotate/.test(id)){editorViewer.setAttribute("auto-rotate","");setEditorPreviewStatus("FX preview · "+item.label+" · live rotation");return;}
+  const intensity=Math.max(0.01,Number(params.intensity||params.branch||params.amplitude||0.12)),speed=Math.max(0.2,Number(params.speed||0.7));
+  const hinge=/hinge/.test(id),wind=system==="vertex_wind"||/breeze|wind|sway/.test(id),floating=/float|suspension/.test(id);
+  if(!(hinge||wind||floating)){setEditorPreviewStatus("FX ready · "+item.label+" · runtime parameters attached.");return;}
+  fxPreviewStarted=performance.now();
+  const tick=now=>{const t=(now-fxPreviewStarted)/1000;let x=0,y=0,z=0;if(hinge)y=Math.sin(t*speed)*Math.min(35,Number(params.degrees||25));else if(wind)z=Math.sin(t*speed*2.2)*Math.min(12,intensity*24);else if(floating)x=Math.sin(t*speed*2)*Math.min(5,intensity*45);editorViewer.orientation=x.toFixed(2)+"deg "+y.toFixed(2)+"deg "+z.toFixed(2)+"deg";fxPreviewFrame=requestAnimationFrame(tick);};
+  fxPreviewFrame=requestAnimationFrame(tick);setEditorPreviewStatus("FX preview · "+item.label+" · simulated on this model");
 }
 function previewQuickSelection(){
   const entry=currentQuickEntry();
@@ -597,13 +659,7 @@ function previewQuickSelection(){
   }else if(entry.kind==="audio"){
     playQuickAudio(entry.item);
   }else if(entry.kind==="motion"){
-    const id=String(entry.item.id||"");
-    if(/spin|rotate/.test(id)){
-      editorViewer.setAttribute("auto-rotate","");
-      setEditorPreviewStatus("FX preview · "+entry.item.label);
-    }else{
-      setEditorPreviewStatus("FX selected · "+entry.item.label+" · applies to the real model at build/runtime.");
-    }
+    runFxPreview(entry.item);
   }else if(entry.kind==="weapon"){
     setEditorPreviewStatus("Weapon motion selected · "+entry.item.label+" · preview stays on the real asset.");
   }
@@ -665,6 +721,7 @@ editorPreviewPlay.addEventListener("click",()=>{
 });
 editorQuickApply.addEventListener("click",applyQuickSelection);
 editorPreviewReset.addEventListener("click",()=>{
+  stopFxPreview();
   editorViewer.removeAttribute("auto-rotate");
   editorViewer.cameraOrbit="auto auto auto";
   editorViewer.cameraTarget="auto auto auto";
@@ -925,7 +982,7 @@ function playActiveAudio(){
   const file=activeAudioFiles[activeAudioIndex];
   audioPreview.src=repoFileUrl(file);
   audioPreviewLabel.textContent=activeAudioPoolLabel+" · "+(activeAudioIndex+1)+"/"+total+" · "+file.split("/").pop();
-  audioPreview.play().catch(()=>{});
+  const p=audioPreview.play();if(p&&typeof p.catch==="function")p.catch(err=>{if(err&&err.name!=="NotAllowedError")audioPreviewLabel.textContent=activeAudioPoolLabel+" · preview error";});
 }
 function renderAnimationCatalog(data,previewInventory){
   libraryIndex.clear();
@@ -1277,6 +1334,7 @@ async function openEditor(initialSection="asset"){
   }
 }
 function closeEditor(){
+  stopFxPreview();
   try{editorViewer.pause();}catch(_){}
   try{editorQuickAudioPlayer.pause();}catch(_){}
   editorPreviewPlaying=false;
@@ -1284,6 +1342,7 @@ function closeEditor(){
   editorModal.setAttribute("aria-hidden","true");
 }
 function switchEditorTab(name){
+  stopFxPreview();
   const valid=new Set(["asset","zombie","weapon","audio","motion","environment","addons","sources","package"]);
   if(!valid.has(name))name="asset";
   editorQuickSection=name;
@@ -1293,6 +1352,7 @@ function switchEditorTab(name){
   const owner=editorModal.querySelector(".editor-header .owner");
   const owners={asset:"HAYUYA MODEL EDITOR",zombie:"HAYUYA MOTION STUDIO",weapon:"HAYUYA WEAPON MOTION",audio:"HAYUYA AUDIO STUDIO",motion:"HAYUYA FX STUDIO",environment:"HAYUYA ENVIRONMENT STUDIO",addons:"HAYUYA ADD-ONS",sources:"HAYUYA LOCAL SOURCES",package:"HAYUYA BUILD"};
   if(owner)owner.textContent=owners[name]||"HAYUYA ASSET EDITOR";
+  document.querySelectorAll("#editorBottomDock [data-studio-section]").forEach(b=>b.classList.toggle("active",b.dataset.studioSection===name));
   populateQuickSelector(name);
   const body=document.querySelector(".editor-body");
   if(body)body.scrollTop=0;
@@ -1315,6 +1375,8 @@ editorTabs.addEventListener("click",e=>{
   if(b)switchEditorTab(b.dataset.editorTab);
 });
 editorMobileSection.addEventListener("change",()=>switchEditorTab(editorMobileSection.value));
+const editorBottomDock=document.getElementById("editorBottomDock");
+editorBottomDock.addEventListener("click",e=>{const button=e.target.closest("[data-studio-section]");if(!button)return;switchEditorTab(button.dataset.studioSection);const more=button.closest("details");if(more)more.open=false;});
 document.querySelector(".editor-body").addEventListener("keydown",e=>{
   const heading=e.target.closest(".editor-accordion > h3");
   if(heading&&(e.key==="Enter"||e.key===" ")){
