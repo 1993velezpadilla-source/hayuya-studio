@@ -8,15 +8,20 @@ module.exports=async function handler(req,res){
     return res.status(405).json({error:"POST only"});
   }
 
-  const token=process.env.HAYUYA_GITHUB_TOKEN||process.env.GITHUB_TOKEN||process.env.GH_TOKEN||"";
+  const suppliedToken=String(req.headers["x-hayuya-github-token"]||"").trim();
+  const token=process.env.HAYUYA_GITHUB_TOKEN||process.env.GITHUB_TOKEN||process.env.GH_TOKEN||suppliedToken;
   if(!token){
-    return res.status(503).json({error:"HAYUYA package service is not connected to GitHub yet."});
+    return res.status(503).json({
+      error:"HAYUYA package service is not connected to GitHub yet.",
+      code:"github_not_configured",
+      needs_github_token:true
+    });
   }
 
   const requiredPin=process.env.HAYUYA_EDITOR_PIN||"";
   if(requiredPin){
     const supplied=String(req.headers["x-hayuya-pin"]||"");
-    if(supplied!==requiredPin)return res.status(401).json({error:"Invalid Hayuya editor PIN."});
+    if(supplied!==requiredPin)return res.status(401).json({error:"Invalid Hayuya editor PIN.",code:"invalid_editor_pin"});
   }
 
   const recipe=req.body;
@@ -42,7 +47,12 @@ module.exports=async function handler(req,res){
 
   if(gh.status!==204){
     const body=await gh.text();
-    return res.status(502).json({error:"GitHub package dispatch failed.",detail:body.slice(0,600)});
+    const authFailure=gh.status===401||gh.status===403;
+    return res.status(authFailure?401:502).json({
+      error:authFailure?"GitHub authorization failed.":"GitHub package dispatch failed.",
+      code:authFailure?"github_auth_failed":"github_dispatch_failed",
+      detail:body.slice(0,600)
+    });
   }
 
   return res.status(202).json({
