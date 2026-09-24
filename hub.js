@@ -422,6 +422,16 @@ const editorPreviewSelect=document.getElementById("editorPreviewAnimation");
 const editorPreviewPlay=document.getElementById("editorPreviewPlay");
 const editorPreviewReset=document.getElementById("editorPreviewReset");
 const editorPreviewStatus=document.getElementById("editorPreviewStatus");
+const editorQuickApply=document.getElementById("editorQuickApply");
+const editorQuickTitle=document.getElementById("editorQuickTitle");
+const editorQuickMeta=document.getElementById("editorQuickMeta");
+const editorQuickState=document.getElementById("editorQuickState");
+const editorPreviewMinimize=document.getElementById("editorPreviewMinimize");
+const editorLivePreview=document.getElementById("editorLivePreview");
+const editorQuickAudio=document.getElementById("editorQuickAudio");
+const editorQuickAudioPlayer=document.getElementById("editorQuickAudioPlayer");
+const editorQuickAudioPrev=document.getElementById("editorQuickAudioPrev");
+const editorQuickAudioNext=document.getElementById("editorQuickAudioNext");
 const audioPreview=document.getElementById("audioPreview");
 const audioPreviewLabel=document.getElementById("audioPreviewLabel");
 const audioPrev=document.getElementById("audioPrev");
@@ -440,6 +450,10 @@ let activeAudioPoolLabel="";
 let editorPreviewPlaying=false;
 let editorPendingAnimationClip=null;
 let editorPendingAutoFirst=false;
+let editorQuickSection="asset";
+let editorQuickAudioFiles=[];
+let editorQuickAudioIndex=0;
+let editorQuickAudioLabel="";
 
 function setEditorPreviewStatus(text){
   if(editorPreviewStatus)editorPreviewStatus.textContent=text||"Ready.";
@@ -468,88 +482,272 @@ function syncEditorPreviewFromViewer(){
     }
   }
 }
-function localAnimationBankPath(item){
-  const source=String(item&&item.source||"").toLowerCase();
-  if(source==="quaternius-uam1")return "hayuya/animation_library/quaternius-uam1/library.glb";
-  if(source==="quaternius-uam2")return "hayuya/animation_library/quaternius-uam2/library.glb";
-  if(source.includes("animated-zombie")||source.includes("animated zombie"))return "hayuya/animation_library/quaternius-animated-zombie/model.glb";
-  return "";
-}
+
 function playEditorAnimation(item){
-  if(!item)return false;
-  const clip=item.clip||null;
+  if(!item||!item.clip)return false;
+  const clip=item.clip;
   const clips=Array.isArray(editorViewer.availableAnimations)?editorViewer.availableAnimations:[];
-  if(clip&&clips.includes(clip)){
-    editorPreviewSelect.value=clip;
+  if(clips.includes(clip)){
     editorViewer.animationName=clip;
-    try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}catch(_){}
-    setEditorPreviewStatus("Previewing "+(item.label||clip));
+    try{
+      editorViewer.play({repetitions:Infinity});
+      editorPreviewPlaying=true;
+      editorPreviewPlay.textContent="Pause";
+    }catch(_){}
+    setEditorPreviewStatus("Live preview · "+(item.label||clip));
     return true;
   }
   const bank=animationBankFor(item);
   if(bank&&bank.model&&activeJob){
     editorPendingAnimationClip=clip;
-    editorPendingAutoFirst=!clip;
+    editorPendingAutoFirst=false;
     const url=MODEL_ROOT+"/"+encodeURIComponent(activeJob.jobId)+"/"+encodeURIComponent(bank.model);
-    setEditorPreviewStatus("Loading "+(item.label||"animation")+"…");
+    setEditorPreviewStatus("Loading real-model animation bank · "+(item.label||clip)+"…");
     editorViewer.src=url;
     return true;
   }
-  const localBank=localAnimationBankPath(item);
-  if(localBank){
-    editorPendingAnimationClip=clip;
-    editorPendingAutoFirst=!clip;
-    setEditorPreviewStatus("Loading "+(item.label||"animation")+"…");
-    editorViewer.src=repoFileUrl(localBank);
-    return true;
-  }
-  if(item.local_path){
-    editorPendingAnimationClip=clip;
-    editorPendingAutoFirst=!clip;
-    setEditorPreviewStatus("Loading "+(item.label||"local preview")+"…");
-    editorViewer.src=repoFileUrl(item.local_path);
-    return true;
-  }
-  setEditorPreviewStatus("Preview unavailable for "+(item.label||item.id||"this item")+".");
+  setEditorPreviewStatus("Real model is not rigged for "+(item.label||clip)+" yet. No mannequin substitute.");
   return false;
+}
+
+function quickLocalAvailability(item){
+  const a=String(item&&item.availability||"local");
+  return ["local","local_library"].includes(a);
+}
+function quickEntriesFor(section){
+  const rows=[];
+  if(section==="asset"){
+    rows.push({key:"profile:auto",kind:"profile",item:{id:"auto",label:"Auto Detect",profile:"auto"}});
+    const profiles=(libraryCache&&libraryCache.assetProfiles&&libraryCache.assetProfiles.profiles)||[];
+    profiles.forEach(p=>rows.push({key:"profile:"+p.id,kind:"profile",item:{...p,profile:p.id}}));
+    return rows;
+  }
+  if(section==="zombie"){
+    for(const [key,hit] of libraryIndex){
+      if(hit.kind!=="animation"||!hit.item||!hit.item.clip)continue;
+      if(hit.item.availability!=="local")continue;
+      rows.push({key,kind:"animation",item:hit.item,hit});
+    }
+  }else if(section==="weapon"){
+    for(const [key,hit] of libraryIndex){
+      if(hit.kind!=="weapon"||!hit.item||!quickLocalAvailability(hit.item))continue;
+      rows.push({key,kind:"weapon",item:hit.item,hit});
+    }
+  }else if(section==="audio"){
+    for(const [key,hit] of libraryIndex){
+      if(hit.kind!=="audio"||!hit.item)continue;
+      rows.push({key,kind:"audio",item:hit.item,hit});
+    }
+  }else if(section==="motion"){
+    for(const [key,hit] of libraryIndex){
+      if(hit.kind!=="motion"||!hit.item||!quickLocalAvailability(hit.item))continue;
+      rows.push({key,kind:"motion",item:hit.item,hit});
+    }
+  }else if(section==="environment"){
+    for(const [key,hit] of libraryIndex){
+      if(hit.kind!=="motion"||!hit.item||!quickLocalAvailability(hit.item))continue;
+      const profiles=hit.item.profiles||[];
+      if(profiles.some(p=>/foliage|environment|prop|vehicle/.test(String(p)))) rows.push({key,kind:"motion",item:hit.item,hit});
+    }
+  }else if(section==="addons"){
+    for(const [key,hit] of libraryIndex){
+      if(hit.kind!=="addon"||!hit.item)continue;
+      rows.push({key,kind:"addon",item:hit.item,hit});
+    }
+  }else if(section==="sources"){
+    const sourceItems=[
+      {id:"quaternius_uam1_source",label:"Universal Animation Library 1 · ZIP",archive:"hayuya/source_archives/quaternius_uam1_source.zip",meta:"CC0 · 14.5 MB · installed"},
+      {id:"quaternius_uam2_source",label:"Universal Animation Library 2 · ZIP",archive:"hayuya/source_archives/quaternius_uam2_source.zip",meta:"CC0 · 10.3 MB · installed"},
+      {id:"quaternius_animated_characters",label:"Animated Characters Pack · ZIP",archive:"hayuya/source_archives/quaternius_animated_characters.zip",meta:"CC0 · 48.4 MB · installed"},
+      {id:"quaternius_animated_monsters",label:"Animated Monsters Pack · ZIP",archive:"hayuya/source_archives/quaternius_animated_monsters.zip",meta:"CC0 · 1.4 MB · installed"},
+      {id:"quaternius_animated_guns_source",label:"Animated Guns Pack · ZIP",archive:"hayuya/source_archives/quaternius_animated_guns_source.zip",meta:"CC0 · installed"},
+      {id:"quaternius_animated_zombie",label:"Animated Zombie Pack · local archive",archive:"hayuya/source_archives/quaternius_animated_zombie/quaternius_animated_zombie.zip",meta:"CC0 · local source archive"}
+    ];
+    sourceItems.forEach(x=>rows.push({key:"source:"+x.id,kind:"source",item:x}));
+  }
+  rows.sort((a,b)=>String(a.item.label||a.item.id).localeCompare(String(b.item.label||b.item.id)));
+  return rows;
+}
+function currentQuickEntry(){
+  const value=editorPreviewSelect.value||"";
+  if(!value)return null;
+  if(value.startsWith("profile:")){
+    const id=value.slice(8);
+    return quickEntriesFor("asset").find(x=>x.item.profile===id)||null;
+  }
+  if(value.startsWith("source:")){
+    return quickEntriesFor("sources").find(x=>x.key===value)||null;
+  }
+  const hit=libraryIndex.get(value);
+  return hit?{key:value,kind:hit.kind,item:hit.item,hit}:null;
+}
+function updateQuickCopy(){
+  const labels={
+    asset:["Model Setup","Choose the real model type. Auto stays Auto until HAYUYA classifies the asset."],
+    zombie:["Character / Zombie Motion","Only installed local clips appear here. Preview uses this model's own rig/animation bank."],
+    weapon:["Weapon Motion","Only local weapon assets/templates appear here."],
+    audio:["Audio Studio","Choose a local sound pool, preview it, then Apply it to the build recipe."],
+    motion:["Motion / FX","Procedural wind, transform and ambient motion for the selected model profile."],
+    environment:["Environment / Props","Foliage, doors, wheels, vehicles and ambient prop motion."],
+    addons:["Character Add-ons","Face, blink, jaw, cloth/hair motion and event bindings."],
+    sources:["Installed Sources","Only source archives that actually exist in HAYUYA storage are shown."],
+    package:["Build / Export","Review the recipe and build the game-ready package."]
+  };
+  const pair=labels[editorQuickSection]||labels.asset;
+  editorQuickTitle.textContent=pair[0];
+  editorQuickMeta.textContent=pair[1];
+  editorQuickState.textContent=editorQuickSection==="sources"?"LOCAL ARCHIVES":"LOCAL-FIRST";
+}
+function populateQuickSelector(section){
+  editorQuickSection=section||"asset";
+  updateQuickCopy();
+  const entries=quickEntriesFor(editorQuickSection);
+  const previous=editorPreviewSelect.value;
+  editorPreviewSelect.innerHTML='<option value="">'+(editorQuickSection==="package"?"Build controls below…":"Choose available item…")+'</option>'
+    +entries.map(x=>'<option value="'+esc(x.key)+'">'+esc(x.item.label||x.item.id)+'</option>').join("");
+  if(entries.some(x=>x.key===previous))editorPreviewSelect.value=previous;
+  else if(entries.length)editorPreviewSelect.value=entries[0].key;
+  editorPreviewSelect.disabled=editorQuickSection==="package"||entries.length===0;
+  updateQuickSelectionUi();
+}
+function updateQuickSelectionUi(){
+  const entry=currentQuickEntry();
+  const section=editorQuickSection;
+  editorQuickAudio.hidden=section!=="audio";
+  editorQuickApply.disabled=!entry||entry.kind==="source"||section==="package";
+  editorPreviewPlay.disabled=!entry||["profile","source","addon"].includes(entry.kind)||section==="package";
+  editorPreviewPlay.textContent=section==="audio"?"▶ Play sound":section==="motion"||section==="environment"?"▶ Preview FX":"▶ Preview";
+  editorQuickApply.textContent=entry&&entry.kind==="profile"?"Use type":entry&&selectedHasSafe(entry.kind,entry.item.id)?"Added ✓":"Apply";
+  if(!entry){
+    setEditorPreviewStatus(section==="package"?"Build controls ready.":"Choose an item.");
+    return;
+  }
+  const meta=[
+    entry.item.source||"",
+    entry.item.clip||"",
+    entry.hit&&entry.hit.categoryLabel||"",
+    entry.item.system||"",
+    entry.item.meta||"",
+    entry.item.license||""
+  ].filter(Boolean).join(" · ");
+  editorQuickMeta.textContent=meta||"Ready.";
+}
+function selectedHasSafe(kind,id){
+  if(!editorRecipe||!["animation","mocap","weapon","motion","audio","addon"].includes(kind))return false;
+  return selectedHas(kind,id);
+}
+function quickPayload(entry){
+  const item=entry.item;
+  const hit=entry.hit||{};
+  return {
+    kind:entry.kind,id:item.id,label:item.label,category:hit.category||"",category_label:hit.categoryLabel||"",
+    source:item.source||item.performer||"",clip:item.clip||null,files:item.files||null,directory:item.directory||null,
+    availability:item.availability||"local",family:item.family||null,families:item.families||null,actions:item.actions||null,
+    profiles:item.profiles||null,system:item.system||null,params:item.params||null,requires_components:item.requires_components||null,
+    family_compatible:!!item.family_compatible,compatibility_passed:!!item.compatibility_passed,added_at:new Date().toISOString()
+  };
+}
+function playQuickAudio(item){
+  editorQuickAudioFiles=Array.isArray(item&&item.files)?item.files.filter(Boolean):[];
+  editorQuickAudioIndex=0;
+  editorQuickAudioLabel=item&&item.label||"";
+  playQuickAudioIndex();
+}
+function playQuickAudioIndex(){
+  const total=editorQuickAudioFiles.length;
+  if(!total){
+    editorQuickAudioPlayer.removeAttribute("src");
+    setEditorPreviewStatus(editorQuickAudioLabel+" · no local preview file.");
+    return;
+  }
+  editorQuickAudioIndex=(editorQuickAudioIndex+total)%total;
+  const file=editorQuickAudioFiles[editorQuickAudioIndex];
+  editorQuickAudioPlayer.src=repoFileUrl(file);
+  editorQuickAudioPlayer.play().catch(()=>{});
+  setEditorPreviewStatus(editorQuickAudioLabel+" · "+(editorQuickAudioIndex+1)+"/"+total);
+}
+function previewQuickSelection(){
+  const entry=currentQuickEntry();
+  if(!entry)return;
+  if(entry.kind==="animation"){
+    playEditorAnimation(entry.item);
+  }else if(entry.kind==="audio"){
+    playQuickAudio(entry.item);
+  }else if(entry.kind==="motion"){
+    const id=String(entry.item.id||"");
+    if(/spin|rotate/.test(id)){
+      editorViewer.setAttribute("auto-rotate","");
+      setEditorPreviewStatus("FX preview · "+entry.item.label);
+    }else{
+      setEditorPreviewStatus("FX selected · "+entry.item.label+" · applies to the real model at build/runtime.");
+    }
+  }else if(entry.kind==="weapon"){
+    setEditorPreviewStatus("Weapon motion selected · "+entry.item.label+" · preview stays on the real asset.");
+  }
+}
+function applyQuickSelection(){
+  const entry=currentQuickEntry();
+  if(!entry||!editorRecipe)return;
+  if(entry.kind==="profile"){
+    editorRecipe.asset_profile=entry.item.profile||"auto";
+    if(editorRecipe.asset_profile!=="weapon.firearm")editorRecipe.weapon_family="";
+    persistRecipe();
+    renderRecipeSummary();
+    setEditorPreviewStatus("Model type · "+entry.item.label);
+    return;
+  }
+  if(!["animation","weapon","motion","audio","addon"].includes(entry.kind))return;
+  if(selectedHas(entry.kind,entry.item.id)){
+    removeSelection(entry.kind,entry.item.id);
+    setEditorPreviewStatus("Removed · "+entry.item.label);
+  }else{
+    upsertSelection(entry.kind,quickPayload(entry));
+    setEditorPreviewStatus("Applied · "+entry.item.label);
+    if(entry.kind==="animation")playEditorAnimation(entry.item);
+    if(entry.kind==="audio")playQuickAudio(entry.item);
+  }
+  updateQuickSelectionUi();
 }
 editorViewer.addEventListener("load",()=>{
   const clips=Array.isArray(editorViewer.availableAnimations)?editorViewer.availableAnimations:[];
-  editorPreviewSelect.innerHTML="<option value=\"\">Static</option>"+clips.map(name=>"<option value=\""+esc(name)+"\">"+esc(name)+"</option>").join("");
-  editorPreviewSelect.disabled=clips.length===0;
-  editorPreviewPlay.disabled=clips.length===0;
-  if(clips.length){
-    const requested=editorPendingAnimationClip&&clips.includes(editorPendingAnimationClip)?editorPendingAnimationClip:null;
-    const preferred=requested||(editorPendingAutoFirst?clips.find(x=>/zombie.*idle|idle|walk|run|attack/i.test(x)):null)||clips[0];
+  if(editorPendingAnimationClip&&clips.includes(editorPendingAnimationClip)){
+    const requested=editorPendingAnimationClip;
     editorPendingAnimationClip=null;
-    editorPendingAutoFirst=false;
-    editorPreviewSelect.value=preferred;
-    editorViewer.animationName=preferred;
+    editorViewer.animationName=requested;
     try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}catch(_){}
-    setEditorPreviewStatus("Live preview · "+preferred);
+    setEditorPreviewStatus("Live preview · "+requested);
+  }else if(clips.length){
+    setEditorPreviewStatus("Real model ready · "+clips.length+" embedded animation(s).");
   }else{
     editorPreviewPlaying=false;
-    editorPreviewPlay.textContent="▶ Play";
-    setEditorPreviewStatus("Static model preview.");
+    setEditorPreviewStatus("Real model preview · static until its rig bank is ready.");
   }
 });
 editorViewer.addEventListener("error",()=>setEditorPreviewStatus("Preview file could not be loaded."));
-editorPreviewSelect.addEventListener("change",()=>{
-  const name=editorPreviewSelect.value;
-  if(!name){try{editorViewer.pause();}catch(_){} editorPreviewPlaying=false;editorPreviewPlay.textContent="▶ Play";setEditorPreviewStatus("Static preview.");return;}
-  editorViewer.animationName=name;
-  try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";setEditorPreviewStatus("Live preview · "+name);}catch(_){}
-});
+editorPreviewSelect.addEventListener("change",updateQuickSelectionUi);
 editorPreviewPlay.addEventListener("click",()=>{
-  if(!editorPreviewSelect.value)return;
-  if(editorPreviewPlaying){try{editorViewer.pause();}catch(_){} editorPreviewPlaying=false;editorPreviewPlay.textContent="▶ Play";}
-  else{try{editorViewer.play({repetitions:Infinity});}catch(_){} editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}
+  if(editorPreviewPlaying&&editorQuickSection==="zombie"){
+    try{editorViewer.pause();}catch(_){}
+    editorPreviewPlaying=false;
+    editorPreviewPlay.textContent="▶ Preview";
+    return;
+  }
+  previewQuickSelection();
 });
+editorQuickApply.addEventListener("click",applyQuickSelection);
 editorPreviewReset.addEventListener("click",()=>{
+  editorViewer.removeAttribute("auto-rotate");
   editorViewer.cameraOrbit="auto auto auto";
   editorViewer.cameraTarget="auto auto auto";
   if(typeof editorViewer.jumpCameraToGoal==="function")editorViewer.jumpCameraToGoal();
 });
+editorPreviewMinimize.addEventListener("click",()=>{
+  const minimized=editorLivePreview.classList.toggle("minimized");
+  editorPreviewMinimize.textContent=minimized?"□":"—";
+  editorPreviewMinimize.setAttribute("aria-label",minimized?"Restore model preview":"Minimize model preview");
+});
+editorQuickAudioPrev.addEventListener("click",()=>{editorQuickAudioIndex--;playQuickAudioIndex();});
+editorQuickAudioNext.addEventListener("click",()=>{editorQuickAudioIndex++;playQuickAudioIndex();});
 
 function recipeKey(jobId){return "hayuya_recipe_"+jobId;}
 function inferredAssetProfile(){
@@ -1117,18 +1315,21 @@ function renderRecipeSummary(){
       +(items.length?items.map(x=>'<button class="recipe-token" data-remove-kind="'+esc(x.kind||label.toLowerCase())+'" data-remove-id="'+esc(x.id)+'">'+esc(x.label||x.id)+' ×</button>').join(""):'<em>None</em>')
       +'</div></div>').join("");
 }
-async function openEditor(){
+
+async function openEditor(initialSection="asset"){
   if(!activeJob)return;
   editorRecipe=loadRecipe(activeJob);
   document.getElementById("editorTitle").textContent=activeJob.title;
   document.getElementById("editorSubtitle").textContent=activeJob.jobId;
-  document.getElementById("packageStatus").textContent="Ready to edit.";
+  document.getElementById("packageStatus").textContent="Ready.";
   editorModal.classList.add("open");
   editorModal.setAttribute("aria-hidden","false");
   document.body.classList.add("modal-open");
-  editorShell.classList.remove("preview-collapsed");
-  const activeTab=document.querySelector("#editorTabs button.active");
-  if(activeTab&&editorMobileSection)editorMobileSection.value=activeTab.dataset.editorTab||"asset";
+  editorLivePreview.classList.remove("minimized");
+  editorPreviewMinimize.textContent="—";
+  try{
+    activeManifest=await fetchJson(manifestUrlFor(activeJob));
+  }catch(_){}
   syncEditorPreviewFromViewer();
   try{
     const libs=await loadLibraries();
@@ -1141,33 +1342,43 @@ async function openEditor(){
     renderAddonCatalog(libs.addons);
     renderRecipeSummary();
     refreshLibrarySelectedStates();
-    applyEditorFilter();
+    switchEditorTab(initialSection);
   }catch(err){
     document.getElementById("packageStatus").textContent="Library load failed: "+err.message;
   }
 }
 function closeEditor(){
   try{editorViewer.pause();}catch(_){}
+  try{editorQuickAudioPlayer.pause();}catch(_){}
   editorPreviewPlaying=false;
-  editorPreviewPlay.textContent="▶ Play";
   editorModal.classList.remove("open");
   editorModal.setAttribute("aria-hidden","true");
-  try{audioPreview.pause();}catch(_){}
 }
 function switchEditorTab(name){
+  const valid=new Set(["asset","zombie","weapon","audio","motion","environment","addons","sources","package"]);
+  if(!valid.has(name))name="asset";
+  editorQuickSection=name;
   document.querySelectorAll("#editorTabs button").forEach(b=>b.classList.toggle("active",b.dataset.editorTab===name));
   document.querySelectorAll("[data-editor-panel]").forEach(p=>p.classList.toggle("active",p.dataset.editorPanel===name));
   if(editorMobileSection&&editorMobileSection.value!==name)editorMobileSection.value=name;
+  const owner=editorModal.querySelector(".editor-header .owner");
+  const owners={asset:"HAYUYA MODEL EDITOR",zombie:"HAYUYA MOTION STUDIO",weapon:"HAYUYA WEAPON MOTION",audio:"HAYUYA AUDIO STUDIO",motion:"HAYUYA FX STUDIO",environment:"HAYUYA ENVIRONMENT STUDIO",addons:"HAYUYA ADD-ONS",sources:"HAYUYA LOCAL SOURCES",package:"HAYUYA BUILD"};
+  if(owner)owner.textContent=owners[name]||"HAYUYA ASSET EDITOR";
+  populateQuickSelector(name);
   const body=document.querySelector(".editor-body");
   if(body)body.scrollTop=0;
-  applyEditorFilter();
 }
 editorSearch.addEventListener("input",applyEditorFilter);
 editorOnlyReady.addEventListener("change",applyEditorFilter);
 audioPrev.addEventListener("click",()=>{if(activeAudioFiles.length){activeAudioIndex--;playActiveAudio();}});
 audioNext.addEventListener("click",()=>{if(activeAudioFiles.length){activeAudioIndex++;playActiveAudio();}});
 audioPreview.addEventListener("ended",()=>{if(activeAudioFiles.length>1){activeAudioIndex++;playActiveAudio();}});
-document.getElementById("viewerEdit").addEventListener("click",openEditor);
+document.getElementById("viewerEdit").addEventListener("click",()=>openEditor("asset"));
+document.getElementById("viewerMotion").addEventListener("click",()=>openEditor("zombie"));
+document.getElementById("viewerAudioStudio").addEventListener("click",()=>openEditor("audio"));
+document.getElementById("viewerFxStudio").addEventListener("click",()=>openEditor("motion"));
+document.getElementById("viewerEnvironmentStudio").addEventListener("click",()=>openEditor("environment"));
+document.getElementById("viewerBuildStudio").addEventListener("click",()=>openEditor("package"));
 document.getElementById("editorClose").addEventListener("click",closeEditor);
 editorModal.addEventListener("click",e=>{if(e.target===editorModal)closeEditor();});
 editorTabs.addEventListener("click",e=>{
@@ -1175,7 +1386,6 @@ editorTabs.addEventListener("click",e=>{
   if(b)switchEditorTab(b.dataset.editorTab);
 });
 editorMobileSection.addEventListener("change",()=>switchEditorTab(editorMobileSection.value));
-if(editorPreviewToggle)editorPreviewToggle.hidden=true;
 document.querySelector(".editor-body").addEventListener("keydown",e=>{
   const heading=e.target.closest(".editor-accordion > h3");
   if(heading&&(e.key==="Enter"||e.key===" ")){
