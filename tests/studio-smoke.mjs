@@ -16,12 +16,23 @@ try{
   await page.goto(base,{waitUntil:"domcontentloaded",timeout:30000});
   await page.waitForSelector("#jobs .job",{timeout:30000});
   const target=page.locator("#jobs .job").filter({hasText:"Zombitest1"}).first();
-  if(await target.count()){
+  const pickedZombitest=(await target.count())>0;
+  if(pickedZombitest){
     await target.click();
   }else{
     await page.locator("#jobs .job").first().click();
   }
   await page.waitForSelector("#viewerModal.open",{timeout:15000});
+  if(pickedZombitest){
+    await page.waitForFunction(()=>{
+      const t=document.querySelector("#viewerQaOverlay")?.textContent||"";
+      return /RIG QA BLOCKED|MODEL \+ RIG QA PASS|QA REJECTED/i.test(t);
+    },null,{timeout:15000});
+    const gateText=(await page.locator("#viewerQaOverlay").textContent())||"";
+    if(/QUALITY GATE\s*·\s*QA PASS/i.test(gateText)){
+      throw new Error("legacy/unsafe rig is still advertised as generic QA PASS: "+gateText);
+    }
+  }
 
   const viewerGeometry=await page.evaluate(()=>{
     const pick=id=>{
