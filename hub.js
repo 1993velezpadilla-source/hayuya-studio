@@ -1436,20 +1436,41 @@ async function optimizeImageFile(file,role){
     bitmap.close();
   }
 }
-async function postCreator(payload,retryPin=true){
+async function postCreator(payload,retryPin=true,retryGithub=true){
   const headers={"Content-Type":"application/json"};
   const savedPin=sessionStorage.getItem("hayuya_editor_pin")||"";
+  const savedGithubToken=sessionStorage.getItem("hayuya_github_token")||"";
   if(savedPin)headers["X-HAYUYA-PIN"]=savedPin;
+  if(savedGithubToken)headers["X-HAYUYA-GITHUB-TOKEN"]=savedGithubToken;
+
   const res=await fetch("/api/create-job",{method:"POST",headers,body:JSON.stringify(payload)});
   const data=await res.json().catch(()=>({}));
-  if(res.status===401&&retryPin){
+
+  if(res.status===401&&data.code==="invalid_editor_pin"&&retryPin){
     const pin=window.prompt("HAYUYA editor PIN");
     if(pin!==null){
       sessionStorage.setItem("hayuya_editor_pin",pin);
-      return postCreator(payload,false);
+      return postCreator(payload,false,retryGithub);
     }
   }
-  if(!res.ok)throw new Error(data.error+(data.detail?" · "+data.detail:""));
+
+  const needsGithub=(res.status===503&&data.code==="github_not_configured")||
+    (res.status===401&&data.code==="github_auth_failed");
+  if(needsGithub&&retryGithub){
+    if(data.code==="github_auth_failed")sessionStorage.removeItem("hayuya_github_token");
+    const token=window.prompt(
+      "Connect HAYUYA to GitHub\n\n"+
+      "Paste a GitHub token with Contents: Read and write access to "+
+      "1993velezpadilla-source/config-old-3.\n\n"+
+      "It stays only in this browser tab."
+    );
+    if(token!==null&&token.trim()){
+      sessionStorage.setItem("hayuya_github_token",token.trim());
+      return postCreator(payload,retryPin,false);
+    }
+  }
+
+  if(!res.ok)throw new Error((data.error||("HTTP "+res.status))+(data.detail?" · "+data.detail:""));
   return data;
 }
 async function submitCreator(){
