@@ -118,3 +118,22 @@
   .creator-image-viewer-card{width:100%;height:100dvh;border:0;border-radius:0}
   .creator-connection{align-items:flex-start;flex-direction:column}
 }
+
+/* 2026-09-24 HOTFIX2: preview always visible + action routing */
+.editor-mobile-toggle{display:none!important}
+.editor-shell.preview-collapsed .editor-live-preview{display:grid!important}
+.library-card-actions button.selected{color:var(--green)!important;border-color:rgba(78,233,138,.55)!important;background:rgba(78,233,138,.12)!important;box-shadow:inset 0 0 0 1px rgba(78,233,138,.08)}
+@media(max-width:680px){
+  .editor-shell{grid-template-rows:auto auto auto minmax(0,1fr)!important}
+  .editor-live-preview{display:grid!important;grid-template-columns:minmax(0,1fr) 150px!important;gap:7px!important;padding:7px 8px!important;max-height:none!important;overflow:visible!important}
+  .editor-preview-stage{height:184px!important;min-height:184px!important}
+  .editor-preview-controls{grid-template-columns:1fr!important;align-content:center!important;gap:6px!important}
+  .editor-preview-controls select,.editor-preview-controls button{min-height:38px!important;padding:0 8px!important;font-size:9px!important}
+  .editor-preview-status{font-size:7px!important;padding:5px 7px!important}
+  .editor-body{min-height:0!important;overflow-y:auto!important}
+}
+@media(max-width:430px){
+  .editor-live-preview{grid-template-columns:1fr!important}
+  .editor-preview-stage{height:180px!important;min-height:180px!important}
+  .editor-preview-controls{grid-template-columns:minmax(0,1fr) auto auto!important}
+}
