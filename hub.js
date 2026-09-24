@@ -18,7 +18,7 @@ function safeRigPreview(manifest){
   const ch=manifest.character||null;
   const version=Number(manifest.rig_quality_version||(ch&&ch.rig_quality_version)||0);
   const deform=ch&&ch.deformation_qa||null;
-  return !!(version>=2&&ch&&ch.rig_ready===true&&ch.animation_ready===true&&ch.preview_animation_ready!==false&&deform&&deform.passed===true);
+  return !!(version>=3&&ch&&ch.rig_ready===true&&ch.animation_ready===true&&ch.preview_animation_ready!==false&&deform&&deform.passed===true);
 }
 function safeAnimationBank(bank){return !!(bank&&bank.model&&bank.quality_passed===true&&Number(bank.rig_quality_version||0)>=2);}
 function compatibleAnimationClips(manifest){const ch=manifest&&manifest.character;return new Set(Array.isArray(ch&&ch.animation_clips)?ch.animation_clips:[]);}
