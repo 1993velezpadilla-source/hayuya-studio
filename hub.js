@@ -561,7 +561,11 @@ function quickEntriesFor(section){
       {id:"quaternius_animated_characters",label:"Animated Characters Pack · ZIP",archive:"hayuya/source_archives/quaternius_animated_characters.zip",meta:"CC0 · 48.4 MB · installed"},
       {id:"quaternius_animated_monsters",label:"Animated Monsters Pack · ZIP",archive:"hayuya/source_archives/quaternius_animated_monsters.zip",meta:"CC0 · 1.4 MB · installed"},
       {id:"quaternius_animated_guns_source",label:"Animated Guns Pack · ZIP",archive:"hayuya/source_archives/quaternius_animated_guns_source.zip",meta:"CC0 · installed"},
-      {id:"quaternius_animated_zombie",label:"Animated Zombie Pack · local archive",archive:"hayuya/source_archives/quaternius_animated_zombie/quaternius_animated_zombie.zip",meta:"CC0 · local source archive"}
+      {id:"oga_revolver_game_asset",label:"Revolver Game Asset · ZIP",archive:"hayuya/source_archives/oga_revolver_game_asset.zip",meta:"CC0 · installed"},
+      {id:"oga_flat_guns_east",label:"Flat Guns East · ZIP",archive:"hayuya/source_archives/oga_flat_guns_east.zip",meta:"CC0 · installed"},
+      {id:"oga_flat_guns_west",label:"Flat Guns West · ZIP",archive:"hayuya/source_archives/oga_flat_guns_west.zip",meta:"CC0 · installed"},
+      {id:"quaternius_animated_zombie",label:"Animated Zombie Pack · ZIP",archive:"hayuya/source_archives/quaternius_animated_zombie/quaternius_animated_zombie.zip",meta:"CC0 · installed"},
+      {id:"quaternius_zombie_apocalypse",label:"Zombie Apocalypse Kit · ZIP",archive:"hayuya/source_archives/quaternius_zombie_apocalypse/quaternius_zombie_apocalypse.zip",meta:"CC0 · 294 files · installed"}
     ];
     sourceItems.forEach(x=>rows.push({key:"source:"+x.id,kind:"source",item:x}));
   }
