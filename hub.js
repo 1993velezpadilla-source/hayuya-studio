@@ -415,6 +415,9 @@ const audioPrev=document.getElementById("audioPrev");
 const audioNext=document.getElementById("audioNext");
 const editorSearch=document.getElementById("editorSearch");
 const editorOnlyReady=document.getElementById("editorOnlyReady");
+const editorMobileSection=document.getElementById("editorMobileSection");
+const editorPreviewToggle=document.getElementById("editorPreviewToggle");
+const editorShell=editorModal.querySelector(".editor-shell");
 const libraryIndex=new Map();
 let libraryCache=null;
 let editorRecipe=null;
@@ -689,6 +692,48 @@ function registerLibraryItem(kind,item,extra={}){
 function searchableText(...values){
   return values.flat(Infinity).filter(Boolean).join(" ").toLowerCase();
 }
+function prepareEditorAccordions(){
+  const mobile=window.matchMedia("(max-width:680px)").matches;
+  document.querySelectorAll(".editor-panel").forEach(panel=>{
+    const sections=[...panel.querySelectorAll(".library-section")];
+    sections.forEach((section,index)=>{
+      section.classList.add("editor-accordion");
+      const heading=section.querySelector(":scope > h3");
+      if(heading){
+        heading.setAttribute("role","button");
+        heading.setAttribute("tabindex","0");
+        heading.setAttribute("aria-expanded",String(!section.classList.contains("collapsed")));
+      }
+      if(!mobile){
+        section.classList.remove("collapsed");
+      }else if(!section.dataset.accordionInit){
+        section.classList.toggle("collapsed",index!==0);
+        section.dataset.accordionInit="1";
+      }
+      if(heading)heading.setAttribute("aria-expanded",String(!section.classList.contains("collapsed")));
+    });
+  });
+}
+function toggleEditorAccordion(section){
+  if(!section)return;
+  const mobile=window.matchMedia("(max-width:680px)").matches;
+  const opening=section.classList.contains("collapsed");
+  if(mobile&&opening){
+    const panel=section.closest(".editor-panel");
+    if(panel){
+      panel.querySelectorAll(".library-section.editor-accordion").forEach(other=>{
+        if(other!==section){
+          other.classList.add("collapsed");
+          const h=other.querySelector(":scope > h3");
+          if(h)h.setAttribute("aria-expanded","false");
+        }
+      });
+    }
+  }
+  section.classList.toggle("collapsed");
+  const heading=section.querySelector(":scope > h3");
+  if(heading)heading.setAttribute("aria-expanded",String(!section.classList.contains("collapsed")));
+}
 function applyEditorFilter(){
   const panel=document.querySelector(".editor-panel.active");
   if(!panel)return;
@@ -703,6 +748,7 @@ function applyEditorFilter(){
     const cards=[...section.querySelectorAll(".library-card")];
     if(cards.length)section.hidden=!cards.some(card=>!card.hidden);
   });
+  prepareEditorAccordions();
 }
 function setAudioPool(item){
   activeAudioFiles=Array.isArray(item&&item.files)?item.files.filter(Boolean):[];
@@ -1051,6 +1097,13 @@ async function openEditor(){
   editorModal.classList.add("open");
   editorModal.setAttribute("aria-hidden","false");
   document.body.classList.add("modal-open");
+  const mobileEditor=window.matchMedia("(max-width:680px)").matches;
+  editorShell.classList.toggle("preview-collapsed",mobileEditor);
+  editorPreviewToggle.setAttribute("aria-expanded",String(!mobileEditor));
+  const toggleState=editorPreviewToggle.querySelector(".editor-mobile-toggle-state");
+  if(toggleState)toggleState.textContent=mobileEditor?"Open":"Close";
+  const activeTab=document.querySelector("#editorTabs button.active");
+  if(activeTab&&editorMobileSection)editorMobileSection.value=activeTab.dataset.editorTab||"asset";
   syncEditorPreviewFromViewer();
   try{
     const libs=await loadLibraries();
@@ -1079,6 +1132,9 @@ function closeEditor(){
 function switchEditorTab(name){
   document.querySelectorAll("#editorTabs button").forEach(b=>b.classList.toggle("active",b.dataset.editorTab===name));
   document.querySelectorAll("[data-editor-panel]").forEach(p=>p.classList.toggle("active",p.dataset.editorPanel===name));
+  if(editorMobileSection&&editorMobileSection.value!==name)editorMobileSection.value=name;
+  const body=document.querySelector(".editor-body");
+  if(body)body.scrollTop=0;
   applyEditorFilter();
 }
 editorSearch.addEventListener("input",applyEditorFilter);
@@ -1093,7 +1149,26 @@ editorTabs.addEventListener("click",e=>{
   const b=e.target.closest("button[data-editor-tab]");
   if(b)switchEditorTab(b.dataset.editorTab);
 });
+editorMobileSection.addEventListener("change",()=>switchEditorTab(editorMobileSection.value));
+editorPreviewToggle.addEventListener("click",()=>{
+  const collapsed=editorShell.classList.toggle("preview-collapsed");
+  editorPreviewToggle.setAttribute("aria-expanded",String(!collapsed));
+  const state=editorPreviewToggle.querySelector(".editor-mobile-toggle-state");
+  if(state)state.textContent=collapsed?"Open":"Close";
+});
+document.querySelector(".editor-body").addEventListener("keydown",e=>{
+  const heading=e.target.closest(".editor-accordion > h3");
+  if(heading&&(e.key==="Enter"||e.key===" ")){
+    e.preventDefault();
+    toggleEditorAccordion(heading.parentElement);
+  }
+});
 document.querySelector(".editor-body").addEventListener("click",e=>{
+  const accordionHeading=e.target.closest(".editor-accordion > h3");
+  if(accordionHeading){
+    toggleEditorAccordion(accordionHeading.parentElement);
+    return;
+  }
   const motionButton=e.target.closest("[data-motion-mode]");
   if(motionButton&&editorRecipe){
     editorRecipe.motion_profile=motionButton.dataset.motionMode==="manual"?"manual":"hayuya_auto";
@@ -1261,13 +1336,7 @@ document.getElementById("buildPackage").addEventListener("click",async()=>{
   const status=document.getElementById("packageStatus");
   status.textContent="Queueing game-ready package…";
   try{
-    const res=await fetch("/api/build-package",{
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(editorRecipe)
-    });
-    const data=await res.json().catch(()=>({}));
-    if(!res.ok)throw new Error(data.error||("HTTP "+res.status));
+    const data=await postPackageBuild(editorRecipe);
     status.textContent=data.message||"Package queued.";
   }catch(err){
     status.textContent="Package API: "+err.message;
@@ -1283,6 +1352,81 @@ const createWeaponFamilyWrap=document.getElementById("createWeaponFamilyWrap");
 const createPrimary=document.getElementById("createPrimary");
 const createViews=document.getElementById("createViews");
 const createDetails=document.getElementById("createDetails");
+const creatorPreviewList=document.getElementById("creatorPreviewList");
+const creatorImageViewer=document.getElementById("creatorImageViewer");
+const creatorImageViewerImg=document.getElementById("creatorImageViewerImg");
+const creatorImageViewerLabel=document.getElementById("creatorImageViewerLabel");
+const creatorGithubStatus=document.getElementById("creatorGithubStatus");
+const creatorForgetGithub=document.getElementById("creatorForgetGithub");
+const HAYUYA_GITHUB_STORAGE_KEY="hayuya_github_token";
+let creatorPreviewUrls=[];
+let creatorViewerUrl="";
+
+function getPersistentGithubToken(){
+  let token="";
+  try{token=localStorage.getItem(HAYUYA_GITHUB_STORAGE_KEY)||"";}catch(_){}
+  if(!token){
+    try{
+      token=sessionStorage.getItem(HAYUYA_GITHUB_STORAGE_KEY)||"";
+      if(token){
+        try{localStorage.setItem(HAYUYA_GITHUB_STORAGE_KEY,token);}catch(_){}
+        sessionStorage.removeItem(HAYUYA_GITHUB_STORAGE_KEY);
+      }
+    }catch(_){}
+  }
+  return token;
+}
+function savePersistentGithubToken(token){
+  const clean=String(token||"").trim();
+  if(!clean)return "";
+  try{localStorage.setItem(HAYUYA_GITHUB_STORAGE_KEY,clean);}
+  catch(_){try{sessionStorage.setItem(HAYUYA_GITHUB_STORAGE_KEY,clean);}catch(__){}}
+  updateCreatorGithubStatus();
+  return clean;
+}
+function clearPersistentGithubToken(){
+  try{localStorage.removeItem(HAYUYA_GITHUB_STORAGE_KEY);}catch(_){}
+  try{sessionStorage.removeItem(HAYUYA_GITHUB_STORAGE_KEY);}catch(_){}
+  updateCreatorGithubStatus();
+}
+function updateCreatorGithubStatus(){
+  if(!creatorGithubStatus||!creatorForgetGithub)return;
+  const connected=!!getPersistentGithubToken();
+  creatorGithubStatus.textContent=connected
+    ?"GitHub connected · remembered on this device"
+    :"GitHub connection will be requested once if the server needs it.";
+  creatorForgetGithub.hidden=!connected;
+}
+function requestPersistentGithubToken(){
+  const token=window.prompt(
+    "Connect HAYUYA to GitHub once\n\n"+
+    "Paste a GitHub token with Contents: Read and write access to "+
+    "1993velezpadilla-source/config-old-3.\n\n"+
+    "HAYUYA will remember it on this device so you do not have to paste it every time."
+  );
+  return token&&token.trim()?savePersistentGithubToken(token):"";
+}
+function savedEditorPin(){
+  try{return sessionStorage.getItem("hayuya_editor_pin")||"";}catch(_){return "";}
+}
+async function postPackageBuild(recipe,retryGithub=true){
+  const headers={"Content-Type":"application/json"};
+  const pin=savedEditorPin();
+  const token=getPersistentGithubToken();
+  if(pin)headers["X-HAYUYA-PIN"]=pin;
+  if(token)headers["X-HAYUYA-GITHUB-TOKEN"]=token;
+  const res=await fetch("/api/build-package",{method:"POST",headers,body:JSON.stringify(recipe)});
+  const data=await res.json().catch(()=>({}));
+  const needsGithub=(res.status===503&&data.code==="github_not_configured")||
+    (res.status===401&&data.code==="github_auth_failed");
+  if(needsGithub&&retryGithub){
+    if(data.code==="github_auth_failed")clearPersistentGithubToken();
+    const fresh=requestPersistentGithubToken();
+    if(fresh)return postPackageBuild(recipe,false);
+  }
+  if(!res.ok)throw new Error((data.error||("HTTP "+res.status))+(data.detail?" · "+data.detail:""));
+  return data;
+}
 const creatorPicked=new Map([
   [createPrimary,[]],
   [createViews,[]],
@@ -1303,8 +1447,7 @@ function creatorLimitFor(input){
   return 8;
 }
 function creatorInputFiles(input){
-  const picked=creatorPicked.get(input);
-  if(picked && picked.length)return picked;
+  if(creatorPicked.has(input))return creatorPicked.get(input)||[];
   return [...(input.files||[])];
 }
 function setCreatorFiles(input,files,{append=false}={}){
@@ -1363,6 +1506,7 @@ function openCreator(){
   creatorModal.setAttribute("aria-hidden","false");
   document.body.classList.add("modal-open");
   creatorStatus.textContent="Ready.";
+  updateCreatorGithubStatus();
   updateCreatorPreview();
 }
 function closeCreator(){
@@ -1380,19 +1524,55 @@ function creatorFiles(){
   const views=creatorInputFiles(createViews);
   const details=creatorInputFiles(createDetails);
   return [
-    ...(primary[0]?[{file:primary[0],role:"primary"}]:[]),
-    ...views.slice(0,7).map(file=>({file,role:"view"})),
-    ...details.slice(0,8).map(file=>({file,role:"detail"}))
+    ...primary.slice(0,1).map((file,index)=>({file,role:"primary",input:createPrimary,index})),
+    ...views.slice(0,7).map((file,index)=>({file,role:"view",input:createViews,index})),
+    ...details.slice(0,8).map((file,index)=>({file,role:"detail",input:createDetails,index}))
   ];
 }
+function releaseCreatorPreviewUrls(){
+  creatorPreviewUrls.forEach(url=>{try{URL.revokeObjectURL(url);}catch(_){}});
+  creatorPreviewUrls=[];
+}
 function updateCreatorPreview(){
-  const host=document.getElementById("creatorPreviewList");
   const files=creatorFiles();
-  host.innerHTML=files.map((x,i)=>{
+  releaseCreatorPreviewUrls();
+  creatorPreviewList.innerHTML=files.map(x=>{
     const url=URL.createObjectURL(x.file);
-    setTimeout(()=>URL.revokeObjectURL(url),30000);
-    return '<div class="creator-preview-item"><img src="'+url+'" alt=""><span>'+esc(x.role+" · "+x.file.name)+'</span></div>';
+    creatorPreviewUrls.push(url);
+    return '<div class="creator-preview-item">'
+      +'<button class="creator-thumb-button" type="button" data-creator-view="'+esc(x.input.id)+'" data-creator-index="'+x.index+'" aria-label="Open '+esc(x.file.name)+'">'
+      +'<img src="'+url+'" alt="'+esc(x.file.name)+'"></button>'
+      +'<button class="creator-thumb-remove" type="button" data-creator-remove="'+esc(x.input.id)+'" data-creator-index="'+x.index+'" aria-label="Remove '+esc(x.file.name)+'">✕</button>'
+      +'<span>'+esc(x.role+" · "+x.file.name)+'</span></div>';
   }).join("");
+}
+function creatorInputById(id){
+  return id==="createPrimary"?createPrimary:id==="createViews"?createViews:id==="createDetails"?createDetails:null;
+}
+function removeCreatorImage(input,index){
+  if(!input)return;
+  const files=[...creatorInputFiles(input)];
+  if(index<0||index>=files.length)return;
+  files.splice(index,1);
+  setCreatorFiles(input,files,{append:false});
+  creatorStatus.textContent=files.length?files.length+" image(s) ready.":"Image removed.";
+}
+function openCreatorImage(input,index){
+  if(!input)return;
+  const file=creatorInputFiles(input)[index];
+  if(!file)return;
+  if(creatorViewerUrl){try{URL.revokeObjectURL(creatorViewerUrl);}catch(_){}}
+  creatorViewerUrl=URL.createObjectURL(file);
+  creatorImageViewerImg.src=creatorViewerUrl;
+  creatorImageViewerLabel.textContent=file.name;
+  creatorImageViewer.classList.add("open");
+  creatorImageViewer.setAttribute("aria-hidden","false");
+}
+function closeCreatorImage(){
+  creatorImageViewer.classList.remove("open");
+  creatorImageViewer.setAttribute("aria-hidden","true");
+  creatorImageViewerImg.removeAttribute("src");
+  if(creatorViewerUrl){try{URL.revokeObjectURL(creatorViewerUrl);}catch(_){} creatorViewerUrl="";}
 }
 function blobToBase64(blob){
   return new Promise((resolve,reject)=>{
@@ -1438,8 +1618,8 @@ async function optimizeImageFile(file,role){
 }
 async function postCreator(payload,retryPin=true,retryGithub=true){
   const headers={"Content-Type":"application/json"};
-  const savedPin=sessionStorage.getItem("hayuya_editor_pin")||"";
-  const savedGithubToken=sessionStorage.getItem("hayuya_github_token")||"";
+  const savedPin=savedEditorPin();
+  const savedGithubToken=getPersistentGithubToken();
   if(savedPin)headers["X-HAYUYA-PIN"]=savedPin;
   if(savedGithubToken)headers["X-HAYUYA-GITHUB-TOKEN"]=savedGithubToken;
 
@@ -1457,17 +1637,9 @@ async function postCreator(payload,retryPin=true,retryGithub=true){
   const needsGithub=(res.status===503&&data.code==="github_not_configured")||
     (res.status===401&&data.code==="github_auth_failed");
   if(needsGithub&&retryGithub){
-    if(data.code==="github_auth_failed")sessionStorage.removeItem("hayuya_github_token");
-    const token=window.prompt(
-      "Connect HAYUYA to GitHub\n\n"+
-      "Paste a GitHub token with Contents: Read and write access to "+
-      "1993velezpadilla-source/config-old-3.\n\n"+
-      "It stays only in this browser tab."
-    );
-    if(token!==null&&token.trim()){
-      sessionStorage.setItem("hayuya_github_token",token.trim());
-      return postCreator(payload,retryPin,false);
-    }
+    if(data.code==="github_auth_failed")clearPersistentGithubToken();
+    const token=requestPersistentGithubToken();
+    if(token)return postCreator(payload,retryPin,false);
   }
 
   if(!res.ok)throw new Error((data.error||("HTTP "+res.status))+(data.detail?" · "+data.detail:""));
@@ -1509,6 +1681,22 @@ document.getElementById("newModel").addEventListener("click",openCreator);
 document.getElementById("creatorClose").addEventListener("click",closeCreator);
 document.getElementById("creatorCancel").addEventListener("click",closeCreator);
 document.getElementById("creatorSubmit").addEventListener("click",submitCreator);
+document.getElementById("creatorImageViewerClose").addEventListener("click",closeCreatorImage);
+creatorForgetGithub.addEventListener("click",clearPersistentGithubToken);
+creatorPreviewList.addEventListener("click",e=>{
+  const remove=e.target.closest("[data-creator-remove]");
+  if(remove){
+    e.preventDefault();e.stopPropagation();
+    removeCreatorImage(creatorInputById(remove.dataset.creatorRemove),Number(remove.dataset.creatorIndex));
+    return;
+  }
+  const view=e.target.closest("[data-creator-view]");
+  if(view){
+    openCreatorImage(creatorInputById(view.dataset.creatorView),Number(view.dataset.creatorIndex));
+  }
+});
+creatorImageViewer.addEventListener("click",e=>{if(e.target===creatorImageViewer)closeCreatorImage();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&creatorImageViewer.classList.contains("open"))closeCreatorImage();});
 creatorModal.addEventListener("click",e=>{if(e.target===creatorModal)closeCreator();});
 createAssetProfile.addEventListener("change",updateWeaponFamilyVisibility);
 for(const input of [createPrimary,createViews,createDetails]){
@@ -1519,6 +1707,7 @@ for(const input of [createPrimary,createViews,createDetails]){
   setupCreatorDrop(input);
 }
 updateWeaponFamilyVisibility();
+updateCreatorGithubStatus();
 
 
 document.getElementById("refresh").addEventListener("click",load);
