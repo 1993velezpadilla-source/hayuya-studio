@@ -126,18 +126,17 @@
 .viewer-help{font-size:8px}
 
 @media(max-width:680px){
-  /* Mobile viewer: use flex, not nested grid rows. This prevents the 3D canvas
-     from geometrically overlapping the action dock while keeping model-viewer
-     fully interactive for rotate/zoom. */
-  .viewer-sheet{display:flex!important;flex-direction:column!important;height:100dvh!important;max-height:100dvh!important;overflow:hidden!important}
-  .viewer-bar{flex:0 0 auto!important}
-  .viewer-content{flex:1 1 auto!important;min-height:0!important;height:auto!important;position:relative!important;z-index:1!important;display:block!important;overflow:hidden!important}
-  .viewer-stage{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;min-height:0!important;max-height:none!important}
-  .viewer-stage model-viewer{display:block!important;width:100%!important;height:100%!important;min-height:0!important}
-  .viewer-side{display:none!important}
-  .viewer-actions-v5{flex:0 0 auto!important;position:relative!important;z-index:100!important;background:#0e131c!important;pointer-events:auto!important}
+  /* Mobile viewer: reserve a real interaction dock at the bottom. The 3D
+     canvas can never occupy this strip, so model-viewer cannot intercept its taps. */
+  .viewer-sheet{display:flex!important;position:relative;flex-direction:column;height:100dvh;max-height:100dvh;overflow:hidden;padding-bottom:146px;box-sizing:border-box}
+  .viewer-bar{flex:0 0 auto}
+  .viewer-content{flex:1 1 auto;min-height:0!important;height:auto;position:relative;z-index:1;display:block;overflow:hidden}
+  .viewer-stage{position:absolute;inset:0;width:100%;height:100%!important;min-height:0!important;max-height:none}
+  .viewer-stage model-viewer{display:block;width:100%;height:100%!important;min-height:0!important}
+  .viewer-side{display:none}
+  .viewer-actions-v5{position:absolute!important;left:0;right:0;bottom:0;z-index:9999;background:#0e131c;pointer-events:auto}
   .viewer-actions-v5 *{pointer-events:auto}
-  .viewer-help{display:none!important}
+  .viewer-help{display:none}
 
   .creator-preview-item{width:88px}
   .creator-image-viewer{padding:0}
@@ -179,11 +178,6 @@
   .package-actions{grid-template-columns:1fr}
   .recipe-summary{margin:0}
 
-  .viewer-sheet{grid-template-rows:auto minmax(0,1fr) auto!important}
-  .viewer-content{position:relative;z-index:1;min-height:0;grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);overflow:hidden}
-  .viewer-stage{height:100%;min-height:280px;max-height:none}
-  .viewer-stage model-viewer{height:100%;min-height:280px}
-  .viewer-side{display:none}
   .viewer-actions-v5{padding:8px 9px 12px}
   .viewer-animation-row{gap:6px}
   .viewer-animation-row select,.viewer-animation-row button{min-height:39px;font-size:9px}
@@ -193,12 +187,10 @@
   .viewer-more-menu summary{padding:9px;font-size:8px}
   .viewer-more-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
   .viewer-more-grid button,.viewer-more-grid a{min-height:39px;font-size:8px}
-  .viewer-help{display:none}
 }
 
 @media(max-width:390px){
   .editor-preview-stage{height:172px}
   .editor-header .editor-title{font-size:15px}
   .editor-quick-state{display:none}
-  .viewer-stage{min-height:250px}
 }
