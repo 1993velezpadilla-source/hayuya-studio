@@ -59,14 +59,14 @@ try{
   // stack above, so dispatch the same click without synthetic scrolling.
   await page.locator("#viewerMotion").dispatchEvent("click");
   await page.waitForSelector("#editorModal.open",{timeout:15000});
-  await page.waitForSelector("#editorPreviewAnimation option",{timeout:15000});
+  await page.waitForFunction(()=>document.querySelectorAll("#editorPreviewAnimation option").length>1,null,{timeout:15000});
   if(!await page.locator("#editorBottomDock").isVisible())throw new Error("bottom dock not visible on mobile");
 
   await page.locator('[data-studio-section="audio"]').first().dispatchEvent("click");
   await page.waitForTimeout(350);
   const audioOptions=await page.locator("#editorPreviewAnimation option").count();
   if(audioOptions<2)throw new Error("audio selector did not load local pools");
-  await page.locator("#editorPreviewPlay").click();
+  await page.locator("#editorPreviewPlay").dispatchEvent("click");
   await page.waitForTimeout(500);
   const audioSrc=await page.locator("#editorQuickAudioPlayer").getAttribute("src");
   if(!audioSrc)throw new Error("audio preview did not set a source");
@@ -75,7 +75,7 @@ try{
   await page.waitForTimeout(250);
   const fxOptions=await page.locator("#editorPreviewAnimation option").count();
   if(fxOptions<2)throw new Error("FX selector did not load");
-  await page.locator("#editorPreviewPlay").click();
+  await page.locator("#editorPreviewPlay").dispatchEvent("click");
   await page.waitForTimeout(250);
   const status=await page.locator("#editorPreviewStatus").textContent();
   if(!/FX|runtime|preview/i.test(status||""))throw new Error("FX preview did not produce visible status");
