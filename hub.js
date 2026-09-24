@@ -626,7 +626,7 @@ function playQuickAudioIndex(){
   if(!total){editorQuickAudioPlayer.pause();editorQuickAudioPlayer.removeAttribute("src");setEditorPreviewStatus(editorQuickAudioLabel+" · no local preview file.");return;}
   editorQuickAudioIndex=(editorQuickAudioIndex+total)%total;const file=editorQuickAudioFiles[editorQuickAudioIndex];
   editorQuickAudioPlayer.pause();editorQuickAudioPlayer.src=repoFileUrl(file);editorQuickAudioPlayer.load();
-  setEditorPreviewStatus("Audio · "+editorQuickAudioLabel+" · "+(editorQuickAudioIndex+1)+"/"+total+" · "+humanAudioFile(file));
+  setEditorPreviewStatus("Audio · "+editorQuickAudioLabel+" · Sample "+(editorQuickAudioIndex+1)+" of "+total);
   const p=editorQuickAudioPlayer.play();if(p&&typeof p.catch==="function")p.catch(err=>{if(err&&err.name==="NotAllowedError")setEditorPreviewStatus("Audio ready · tap Play in the audio control if browser autoplay is blocked.");});
 }
 function handleQuickAudioError(){
@@ -981,7 +981,7 @@ function playActiveAudio(){
   activeAudioIndex=(activeAudioIndex+total)%total;
   const file=activeAudioFiles[activeAudioIndex];
   audioPreview.src=repoFileUrl(file);
-  audioPreviewLabel.textContent=activeAudioPoolLabel+" · "+(activeAudioIndex+1)+"/"+total+" · "+file.split("/").pop();
+  audioPreviewLabel.textContent=activeAudioPoolLabel+" · Sample "+(activeAudioIndex+1)+" of "+total;
   const p=audioPreview.play();if(p&&typeof p.catch==="function")p.catch(err=>{if(err&&err.name!=="NotAllowedError")audioPreviewLabel.textContent=activeAudioPoolLabel+" · preview error";});
 }
 function renderAnimationCatalog(data,previewInventory){
