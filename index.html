@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#080a0f">
   <title>HAYUYA Hub</title>
-  <link rel="stylesheet" href="./hub.css?v=20260924-preview-hotfix2">
+  <link rel="stylesheet" href="./hub.css?v=20260924-studio-remodel">
   <script type="module" src="https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js"></script>
 </head>
 <body>
@@ -207,7 +207,12 @@
           <option value="">Static</option>
         </select>
         <button id="viewerPlay" disabled>Play animation</button>
-        <button id="viewerEdit" class="edit-primary">Edit asset</button>
+        <button id="viewerEdit" class="edit-primary">Edit model</button>
+        <button id="viewerMotion">Motion</button>
+        <button id="viewerAudioStudio">Audio</button>
+        <button id="viewerFxStudio">FX</button>
+        <button id="viewerEnvironmentStudio">Environment</button>
+        <button id="viewerBuildStudio">Build</button>
         <button id="viewerReset">Reset view</button>
         <button id="viewerRotate">Auto rotate</button>
         <button id="viewerFullscreen">Fullscreen</button>
@@ -229,35 +234,31 @@
         <button id="editorClose" class="viewer-close" aria-label="Cerrar editor">✕</button>
       </header>
 
-      <nav class="editor-tabs" id="editorTabs">
-        <button class="active" data-editor-tab="asset">Asset Setup</button>
-        <button data-editor-tab="auto">HAYUYA Auto</button>
-        <button data-editor-tab="zombie">Zombie Animations</button>
-        <button data-editor-tab="mocap">Real Mocap</button>
-        <button data-editor-tab="weapon">Weapon Animations</button>
+      <nav class="editor-tabs editor-tabs-data" id="editorTabs" aria-hidden="true">
+        <button class="active" data-editor-tab="asset">Model Setup</button>
+        <button data-editor-tab="zombie">Character Motion</button>
+        <button data-editor-tab="weapon">Weapon Motion</button>
+        <button data-editor-tab="audio">Audio</button>
         <button data-editor-tab="motion">Motion FX</button>
-        <button data-editor-tab="audio">Zombie Audio</button>
+        <button data-editor-tab="environment">Environment</button>
         <button data-editor-tab="addons">Add-ons</button>
-        <button data-editor-tab="package">Package</button>
+        <button data-editor-tab="package">Build</button>
       </nav>
 
-      <div class="editor-mobile-nav">
-        <label for="editorMobileSection">Editor category</label>
+      <div class="studio-category-bar">
+        <label for="editorMobileSection">Editor Category</label>
         <select id="editorMobileSection" aria-label="Editor category">
-          <option value="asset">Asset Setup</option>
-          <option value="auto">HAYUYA Auto</option>
-          <option value="zombie">Zombie Animations</option>
-          <option value="mocap">Real Mocap</option>
-          <option value="weapon">Weapon Animations</option>
-          <option value="motion">Motion FX</option>
-          <option value="audio">Zombie Audio</option>
-          <option value="addons">Add-ons</option>
-          <option value="package">Package</option>
+          <option value="asset">Model Setup</option>
+          <option value="zombie">Character / Zombie Motion</option>
+          <option value="weapon">Weapon Motion</option>
+          <option value="audio">Audio Studio</option>
+          <option value="motion">Motion / FX</option>
+          <option value="environment">Environment / Props</option>
+          <option value="addons">Character Add-ons</option>
+          <option value="sources">Installed Sources</option>
+          <option value="package">Build / Export</option>
         </select>
       </div>
-      <button id="editorPreviewToggle" class="editor-mobile-toggle" type="button" aria-expanded="false">
-        <span>Live Model Preview</span><span class="editor-mobile-toggle-state">Open</span>
-      </button>
 
       <section class="editor-live-preview" id="editorLivePreview">
         <div class="editor-preview-stage">
@@ -271,21 +272,35 @@
             reveal="auto">
           </model-viewer>
           <div class="editor-preview-badge">LIVE MODEL PREVIEW</div>
+          <button id="editorPreviewMinimize" class="editor-preview-minimize" type="button" aria-label="Minimize model preview" title="Minimize preview">—</button>
           <div id="editorPreviewStatus" class="editor-preview-status">Ready.</div>
         </div>
         <div class="editor-preview-controls">
-          <select id="editorPreviewAnimation" aria-label="Preview animation">
-            <option value="">Static</option>
+          <select id="editorPreviewAnimation" aria-label="Available animation, effect, sound or action">
+            <option value="">Choose an item…</option>
           </select>
-          <button id="editorPreviewPlay" disabled>▶ Play</button>
+          <button id="editorPreviewPlay" disabled>▶ Preview</button>
+          <button id="editorQuickApply" disabled>Apply</button>
           <button id="editorPreviewReset">Reset view</button>
         </div>
       </section>
 
       <section class="editor-body">
-        <div class="editor-tools">
-          <input id="editorSearch" type="search" placeholder="Search walk, crawler, scream, attack…" autocomplete="off">
-          <label class="editor-ready-toggle"><input id="editorOnlyReady" type="checkbox"> One-tap ready only</label>
+        <div class="editor-quick-panel" id="editorQuickPanel">
+          <div class="editor-quick-copy">
+            <div id="editorQuickTitle" class="editor-quick-title">Model Setup</div>
+            <div id="editorQuickMeta" class="editor-quick-meta">Choose a category above, then pick an available local item beside Preview.</div>
+          </div>
+          <div id="editorQuickState" class="editor-quick-state">LOCAL-FIRST</div>
+        </div>
+        <div id="editorQuickAudio" class="editor-quick-audio" hidden>
+          <button id="editorQuickAudioPrev" type="button">←</button>
+          <audio id="editorQuickAudioPlayer" controls preload="none"></audio>
+          <button id="editorQuickAudioNext" type="button">→</button>
+        </div>
+        <div class="editor-tools editor-tools-data" aria-hidden="true">
+          <input id="editorSearch" type="search" placeholder="Search" autocomplete="off" tabindex="-1">
+          <label class="editor-ready-toggle"><input id="editorOnlyReady" type="checkbox" tabindex="-1"> One-tap ready only</label>
         </div>
 
         <div class="editor-panel active" data-editor-panel="asset">
@@ -331,6 +346,14 @@
           <div class="editor-intro">Face, blink, jaw, hair, clothing motion, event bindings and quality passes.</div>
           <div id="addonLibrary" class="library-grid"></div>
         </div>
+        <div class="editor-panel" data-editor-panel="environment">
+          <div class="editor-intro">Environment, props, foliage, doors, wheels and ambient motion use the same model preview without forcing a humanoid rig.</div>
+          <div id="environmentLibrary" class="library-grid"></div>
+        </div>
+        <div class="editor-panel" data-editor-panel="sources">
+          <div class="editor-intro">Only sources that actually exist in HAYUYA storage are shown in the quick selector.</div>
+          <div id="installedSourcesLibrary" class="library-grid"></div>
+        </div>
         <div class="editor-panel" data-editor-panel="package">
           <div class="recipe-summary" id="recipeSummary"></div>
           <div class="package-actions">
@@ -344,6 +367,6 @@
     </div>
   </div>
 
-  <script src="./hub.js?v=20260924-zerogpu-retry"></script>
+  <script src="./hub.js?v=20260924-studio-remodel"></script>
 </body>
 </html>
