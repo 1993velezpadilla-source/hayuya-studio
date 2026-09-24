@@ -115,7 +115,20 @@ async function load(){
     }
 
     if(actionResult.status==="rejected" && hubResult.status==="rejected") throw actionResult.reason;
-    jobs=[...byId.values()].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
+    const allJobs=[...byId.values()].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
+    // Hide only stale transient cloud-quota failures when an immediate retry of
+    // the same titled asset is already waiting/running/done. Real failures stay visible.
+    jobs=allJobs.filter(j=>{
+      if(j.state!=="failed" || !/zerogpu|quota|try again in/i.test(j.reason||""))return true;
+      const jt=new Date(j.createdAt).getTime();
+      const recovered=allJobs.find(n=>{
+        if(n===j || n.owner!==j.owner || n.title!==j.title)return false;
+        if(!["waiting","running","done"].includes(n.state))return false;
+        const nt=new Date(n.createdAt).getTime();
+        return nt>jt && nt-jt<=10*60*1000;
+      });
+      return !recovered;
+    });
     document.getElementById("updated").textContent="Updated "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
     render();
   }catch(err){
