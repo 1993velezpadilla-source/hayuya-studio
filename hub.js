@@ -614,10 +614,11 @@ function updateQuickSelectionUi(){
   const entry=currentQuickEntry();
   const section=editorQuickSection;
   editorQuickAudio.hidden=section!=="audio";
-  editorQuickApply.disabled=!entry||entry.kind==="source"||section==="package";
+  const sourceDownload=entry&&entry.kind==="source"&&entry.item&&entry.item.archive;
+  editorQuickApply.disabled=!entry||(entry.kind==="source"&&!sourceDownload)||section==="package";
   editorPreviewPlay.disabled=!entry||["profile","source","addon"].includes(entry.kind)||section==="package";
   editorPreviewPlay.textContent=section==="audio"?"▶ Play sound":section==="motion"||section==="environment"?"▶ Preview FX":"▶ Preview";
-  editorQuickApply.textContent=entry&&entry.kind==="profile"?"Use type":entry&&selectedHasSafe(entry.kind,entry.item.id)?"Added ✓":"Apply";
+  editorQuickApply.textContent=sourceDownload?"Download ZIP":entry&&entry.kind==="profile"?"Use type":entry&&selectedHasSafe(entry.kind,entry.item.id)?"Added ✓":"Apply";
   if(!entry){
     setEditorPreviewStatus(section==="package"?"Build controls ready.":"Choose an item.");
     return;
@@ -688,6 +689,20 @@ function previewQuickSelection(){
 function applyQuickSelection(){
   const entry=currentQuickEntry();
   if(!entry||!editorRecipe)return;
+  if(entry.kind==="source"){
+    const archive=entry.item&&entry.item.archive;
+    if(!archive)return;
+    const a=document.createElement("a");
+    a.href=repoFileUrl(archive);
+    a.download=archive.split("/").pop()||"hayuya-source.zip";
+    a.target="_blank";
+    a.rel="noreferrer";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setEditorPreviewStatus("ZIP · "+entry.item.label);
+    return;
+  }
   if(entry.kind==="profile"){
     editorRecipe.asset_profile=entry.item.profile||"auto";
     if(editorRecipe.asset_profile!=="weapon.firearm")editorRecipe.weapon_family="";
