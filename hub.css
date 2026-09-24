@@ -167,9 +167,10 @@
   .recipe-summary{margin:0}
 
   .viewer-sheet{grid-template-rows:auto minmax(0,1fr) auto!important}
-  .viewer-content{position:relative;z-index:1;min-height:0;grid-template-columns:1fr;grid-template-rows:auto auto;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
-  .viewer-stage{height:40vh;min-height:280px;max-height:380px}
+  .viewer-content{position:relative;z-index:1;min-height:0;grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);overflow:hidden}
+  .viewer-stage{height:100%;min-height:280px;max-height:none}
   .viewer-stage model-viewer{height:100%;min-height:280px}
+  .viewer-side{display:none}
   .viewer-actions-v5{padding:8px 9px 12px}
   .viewer-animation-row{gap:6px}
   .viewer-animation-row select,.viewer-animation-row button{min-height:39px;font-size:9px}
@@ -186,5 +187,5 @@
   .editor-preview-stage{height:172px}
   .editor-header .editor-title{font-size:15px}
   .editor-quick-state{display:none}
-  .viewer-stage{height:36vh;min-height:250px}
+  .viewer-stage{min-height:250px}
 }
