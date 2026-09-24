@@ -455,6 +455,13 @@ function syncEditorPreviewFromViewer(){
     }
   }
 }
+function localAnimationBankPath(item){
+  const source=String(item&&item.source||"").toLowerCase();
+  if(source==="quaternius-uam1")return "hayuya/animation_library/quaternius-uam1/library.glb";
+  if(source==="quaternius-uam2")return "hayuya/animation_library/quaternius-uam2/library.glb";
+  if(source.includes("animated-zombie")||source.includes("animated zombie"))return "hayuya/animation_library/quaternius-animated-zombie/model.glb";
+  return "";
+}
 function playEditorAnimation(item){
   if(!item)return false;
   const clip=item.clip||null;
@@ -470,19 +477,27 @@ function playEditorAnimation(item){
   if(bank&&bank.model&&activeJob){
     editorPendingAnimationClip=clip;
     editorPendingAutoFirst=!clip;
-    const url=`${MODEL_ROOT}/${encodeURIComponent(activeJob.jobId)}/${encodeURIComponent(bank.model)}`;
-    setEditorPreviewStatus("Loading animation bank…");
+    const url=MODEL_ROOT+"/"+encodeURIComponent(activeJob.jobId)+"/"+encodeURIComponent(bank.model);
+    setEditorPreviewStatus("Loading "+(item.label||"animation")+"…");
     editorViewer.src=url;
+    return true;
+  }
+  const localBank=localAnimationBankPath(item);
+  if(localBank){
+    editorPendingAnimationClip=clip;
+    editorPendingAutoFirst=!clip;
+    setEditorPreviewStatus("Loading "+(item.label||"animation")+"…");
+    editorViewer.src=repoFileUrl(localBank);
     return true;
   }
   if(item.local_path){
     editorPendingAnimationClip=clip;
     editorPendingAutoFirst=!clip;
-    setEditorPreviewStatus("Loading local library preview…");
+    setEditorPreviewStatus("Loading "+(item.label||"local preview")+"…");
     editorViewer.src=repoFileUrl(item.local_path);
     return true;
   }
-  setEditorPreviewStatus("No local preview file yet for "+(item.label||item.id||"this item")+".");
+  setEditorPreviewStatus("Preview unavailable for "+(item.label||item.id||"this item")+".");
   return false;
 }
 editorViewer.addEventListener("load",()=>{
@@ -622,6 +637,7 @@ function refreshLibrarySelectedStates(){
   document.querySelectorAll("[data-library-kind][data-library-id]").forEach(btn=>{
     const on=selectedHas(btn.dataset.libraryKind,btn.dataset.libraryId);
     btn.classList.toggle("selected",on);
+    btn.setAttribute("aria-pressed",String(on));
     btn.textContent=on?"Added ✓":(btn.dataset.defaultLabel||"Add");
   });
 }
@@ -1097,11 +1113,7 @@ async function openEditor(){
   editorModal.classList.add("open");
   editorModal.setAttribute("aria-hidden","false");
   document.body.classList.add("modal-open");
-  const mobileEditor=window.matchMedia("(max-width:680px)").matches;
-  editorShell.classList.toggle("preview-collapsed",mobileEditor);
-  editorPreviewToggle.setAttribute("aria-expanded",String(!mobileEditor));
-  const toggleState=editorPreviewToggle.querySelector(".editor-mobile-toggle-state");
-  if(toggleState)toggleState.textContent=mobileEditor?"Open":"Close";
+  editorShell.classList.remove("preview-collapsed");
   const activeTab=document.querySelector("#editorTabs button.active");
   if(activeTab&&editorMobileSection)editorMobileSection.value=activeTab.dataset.editorTab||"asset";
   syncEditorPreviewFromViewer();
@@ -1150,12 +1162,7 @@ editorTabs.addEventListener("click",e=>{
   if(b)switchEditorTab(b.dataset.editorTab);
 });
 editorMobileSection.addEventListener("change",()=>switchEditorTab(editorMobileSection.value));
-editorPreviewToggle.addEventListener("click",()=>{
-  const collapsed=editorShell.classList.toggle("preview-collapsed");
-  editorPreviewToggle.setAttribute("aria-expanded",String(!collapsed));
-  const state=editorPreviewToggle.querySelector(".editor-mobile-toggle-state");
-  if(state)state.textContent=collapsed?"Open":"Close";
-});
+if(editorPreviewToggle)editorPreviewToggle.hidden=true;
 document.querySelector(".editor-body").addEventListener("keydown",e=>{
   const heading=e.target.closest(".editor-accordion > h3");
   if(heading&&(e.key==="Enter"||e.key===" ")){
@@ -1229,7 +1236,12 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
   if(animationPreview){
     const kind=animationPreview.dataset.animationPreviewKind||"animation";
     const hit=libraryIndex.get(kind+":"+animationPreview.dataset.animationPreviewId);
-    if(hit&&hit.item)playEditorAnimation(hit.item);
+    if(hit&&hit.item){
+      animationPreview.textContent="Loading…";
+      const ok=playEditorAnimation(hit.item);
+      setTimeout(()=>{animationPreview.textContent="▶ Preview";},700);
+      if(!ok)document.getElementById("packageStatus").textContent="Preview unavailable: "+(hit.item.label||hit.item.id);
+    }
     return;
   }
   const preview=e.target.closest(".audio-listen[data-audio-id]");
@@ -1277,10 +1289,10 @@ document.querySelector(".editor-body").addEventListener("click",e=>{
     if(kind==="animation" && item.availability!=="local"){
       document.getElementById("packageStatus").textContent="Added to plan. This clip still needs skeleton mapping/ingest, so Hayuya will not mark the package game-ready yet.";
     }else if(kind==="animation" && item.clip){
-      if(playOrSwitchAnimation(item)){
-        document.getElementById("packageStatus").textContent="Applied to live preview: "+item.label;
+      if(playEditorAnimation(item)){
+        document.getElementById("packageStatus").textContent="Applied ✓ "+item.label;
       }else{
-        document.getElementById("packageStatus").textContent="Added to recipe. Hayuya does not have this animation bank on the model yet.";
+        document.getElementById("packageStatus").textContent="Added ✓ "+item.label+" · preview unavailable.";
       }
     }else if(kind==="mocap" && item.availability!=="local"){
       document.getElementById("packageStatus").textContent="Added to plan. External motion must be ingested/licensed before package build.";
