@@ -23,6 +23,30 @@ try{
   }
   await page.waitForSelector("#viewerModal.open",{timeout:15000});
 
+  const viewerGeometry=await page.evaluate(()=>{
+    const pick=id=>{
+      const el=document.querySelector(id);
+      if(!el)return null;
+      const r=el.getBoundingClientRect();
+      const s=getComputedStyle(el);
+      return {x:r.x,y:r.y,width:r.width,height:r.height,top:r.top,bottom:r.bottom,left:r.left,right:r.right,position:s.position,zIndex:s.zIndex,display:s.display,pointerEvents:s.pointerEvents};
+    };
+    const b=document.querySelector("#viewerMotion");
+    const r=b&&b.getBoundingClientRect();
+    const stack=r?[...document.elementsFromPoint(r.left+r.width/2,r.top+r.height/2)].slice(0,8).map(el=>({tag:el.tagName,id:el.id,cls:el.className&&String(el.className)})):[];
+    return {
+      viewport:{w:innerWidth,h:innerHeight},
+      sheet:pick(".viewer-sheet"),
+      content:pick(".viewer-content"),
+      stage:pick(".viewer-stage"),
+      model:pick("#modelViewer"),
+      actions:pick(".viewer-actions-v5"),
+      motion:pick("#viewerMotion"),
+      stack
+    };
+  });
+  console.log("HAYUYA_VIEWER_GEOMETRY",JSON.stringify(viewerGeometry));
+
   const primaryButtons=await page.locator(".viewer-primary-dock button").count();
   if(primaryButtons!==4)throw new Error("expected 4 primary viewer buttons, got "+primaryButtons);
 
