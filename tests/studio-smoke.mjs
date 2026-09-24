@@ -9,7 +9,7 @@ const page=await browser.newPage({
   hasTouch:true
 });
 const errors=[];
-page.on("pageerror",e=>errors.push("pageerror: "+e.message));
+page.on("pageerror",e=>errors.push("pageerror: "+(e.stack||e.message)));
 page.on("console",msg=>{if(msg.type()==="error")errors.push("console: "+msg.text());});
 
 try{
