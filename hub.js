@@ -163,7 +163,20 @@ let animationPlaying=false;
 
 function syncQaOverlay(){
   if(!qaOverlay||!qaCard)return;
-  const state=qaCard.classList.contains("pass")?"pass":qaCard.classList.contains("fail")?"fail":qaCard.classList.contains("legacy")?"legacy":"";
+  const modelPass=qaCard.classList.contains("pass");
+  const modelFail=qaCard.classList.contains("fail");
+  const hasCharacter=!!(activeManifest&&activeManifest.character);
+  if(modelPass&&hasCharacter&&!activeAnimationSafe){
+    qaOverlay.className="viewer-qa-overlay legacy";
+    qaOverlay.textContent="MODEL QA PASS · RIG QA BLOCKED";
+    return;
+  }
+  if(modelPass&&hasCharacter&&activeAnimationSafe){
+    qaOverlay.className="viewer-qa-overlay pass";
+    qaOverlay.textContent="MODEL + RIG QA PASS";
+    return;
+  }
+  const state=modelPass?"pass":modelFail?"fail":qaCard.classList.contains("legacy")?"legacy":"";
   qaOverlay.className="viewer-qa-overlay"+(state?" "+state:"");
   const strong=qaCard.querySelector("strong");
   const text=(strong?strong.textContent:qaCard.textContent||"").trim();
