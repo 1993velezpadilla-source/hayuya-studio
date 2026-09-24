@@ -81,18 +81,42 @@ try{
   await page.waitForTimeout(500);
   const audioSrc=await page.locator("#editorQuickAudioPlayer").getAttribute("src");
   if(!audioSrc)throw new Error("audio preview did not set a source");
+  await page.waitForFunction(()=>{
+    const a=document.querySelector("#editorQuickAudioPlayer");
+    return !!a && (a.readyState>=2 || !!a.error);
+  },null,{timeout:12000});
+  const audioState=await page.evaluate(()=>{
+    const a=document.querySelector("#editorQuickAudioPlayer");
+    return {
+      readyState:a?.readyState??-1,
+      networkState:a?.networkState??-1,
+      error:a?.error?{code:a.error.code,message:a.error.message}:null,
+      duration:Number.isFinite(a?.duration)?a.duration:null
+    };
+  });
+  console.log("HAYUYA_AUDIO_PREVIEW",JSON.stringify(audioState));
+  if(audioState.error)throw new Error("audio preview decode/load failed: "+JSON.stringify(audioState));
+  if(audioState.readyState<2)throw new Error("audio preview never became playable: "+JSON.stringify(audioState));
 
   await page.locator('[data-studio-section="motion"]').first().dispatchEvent("click");
   await page.waitForTimeout(250);
   const fxOptions=await page.locator("#editorPreviewAnimation option").count();
   if(fxOptions<2)throw new Error("FX selector did not load");
+  const fxBefore=await page.locator("#editorModelViewer").evaluate(el=>({orientation:el.orientation||"",autoRotate:el.hasAttribute("auto-rotate")}));
   await page.locator("#editorPreviewPlay").dispatchEvent("click");
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(500);
   const status=await page.locator("#editorPreviewStatus").textContent();
   if(!/FX|runtime|preview/i.test(status||""))throw new Error("FX preview did not produce visible status");
+  const fxAfter=await page.locator("#editorModelViewer").evaluate(el=>({orientation:el.orientation||"",autoRotate:el.hasAttribute("auto-rotate")}));
+  console.log("HAYUYA_FX_PREVIEW",JSON.stringify({before:fxBefore,after:fxAfter,status}));
+  if(/preview/i.test(status||"") && !fxAfter.autoRotate && fxAfter.orientation===fxBefore.orientation){
+    throw new Error("FX claimed live preview but model state did not change");
+  }
 
   await page.locator('[data-studio-section="zombie"]').first().dispatchEvent("click");
   await page.waitForTimeout(250);
+  const fxClean=await page.locator("#editorModelViewer").evaluate(el=>({orientation:el.orientation||"",autoRotate:el.hasAttribute("auto-rotate")}));
+  if(fxClean.autoRotate)throw new Error("FX auto-rotate leaked into another editor category");
   const groups=await page.locator("#editorPreviewAnimation optgroup").count();
   if(groups<2)throw new Error("zombie motions are not grouped");
 
