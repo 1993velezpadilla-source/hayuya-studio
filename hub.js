@@ -459,11 +459,11 @@ function setEditorPreviewStatus(text){
   if(editorPreviewStatus)editorPreviewStatus.textContent=text||"Ready.";
 }
 function editorModelUrl(){
-  if(viewer&&viewer.src)return viewer.src;
   if(!activeJob)return "";
   if(activeManifest&&activeManifest.preview_model){
-    return `${MODEL_ROOT}/${encodeURIComponent(activeJob.jobId)}/${encodeURIComponent(activeManifest.preview_model)}`;
+    return MODEL_ROOT+"/"+encodeURIComponent(activeJob.jobId)+"/"+encodeURIComponent(activeManifest.preview_model);
   }
+  if(viewer&&viewer.src)return viewer.src;
   return modelUrlFor(activeJob);
 }
 function syncEditorPreviewFromViewer(){
