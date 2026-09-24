@@ -11,6 +11,18 @@ let activeFilter="all";
 let activeJob=null;
 let activeManifest=null;
 let pendingAnimationClip=null;
+let activeAnimationSafe=false;
+
+function safeRigPreview(manifest){
+  if(!manifest||!manifest.preview_model)return false;
+  const ch=manifest.character||null;
+  const version=Number(manifest.rig_quality_version||(ch&&ch.rig_quality_version)||0);
+  const deform=ch&&ch.deformation_qa||null;
+  return !!(version>=2&&ch&&ch.rig_ready===true&&ch.animation_ready===true&&ch.preview_animation_ready!==false&&deform&&deform.passed===true);
+}
+function safeAnimationBank(bank){return !!(bank&&bank.model&&bank.quality_passed===true&&Number(bank.rig_quality_version||0)>=2);}
+function compatibleAnimationClips(manifest){const ch=manifest&&manifest.character;return new Set(Array.isArray(ch&&ch.animation_clips)?ch.animation_clips:[]);}
+
 
 function parseTitle(run){
   let text=(run.display_title||"").replace(/^HAYUYA\s*•\s*/i,"").trim();
@@ -163,115 +175,51 @@ async function loadPreviewMetadata(job){
   const refImg=document.getElementById("viewerReference");
   const refEmpty=document.getElementById("viewerReferenceEmpty");
   const qa=document.getElementById("viewerQa");
-  refImg.hidden=true;
-  refImg.removeAttribute("src");
-  refEmpty.hidden=false;
-  refEmpty.textContent="Buscando referencia…";
-  qa.className="qa-card";
-  qa.textContent="Leyendo QA…";
-  characterBox.className="character-card";
-  characterBox.textContent="Leyendo rig…";
-
+  refImg.hidden=true;refImg.removeAttribute("src");refEmpty.hidden=false;refEmpty.textContent="Buscando referencia…";
+  qa.className="qa-card";qa.textContent="Leyendo QA…";characterBox.className="character-card";characterBox.textContent="Leyendo rig…";
   try{
-    const request=await fetchJson(requestUrlFor(job));
-    const input=request.geometry_input||"";
-    if(input && !request.source_repo){
-      refImg.onload=()=>{refImg.hidden=false;refEmpty.hidden=true;};
-      refImg.onerror=()=>{refImg.hidden=true;refEmpty.hidden=false;refEmpty.textContent="Referencia no disponible.";};
-      refImg.src=repoFileUrl(input);
-    }else{
-      refEmpty.textContent=input?"Referencia externa.":"Sin referencia registrada.";
-    }
-  }catch(_){
-    refEmpty.textContent="Referencia no disponible.";
-  }
-
+    const request=await fetchJson(requestUrlFor(job));const input=request.geometry_input||"";
+    if(input&&!request.source_repo){refImg.onload=()=>{refImg.hidden=false;refEmpty.hidden=true;};refImg.onerror=()=>{refImg.hidden=true;refEmpty.hidden=false;refEmpty.textContent="Referencia no disponible.";};refImg.src=repoFileUrl(input);}
+    else refEmpty.textContent=input?"Referencia externa.":"Sin referencia registrada.";
+  }catch(_){refEmpty.textContent="Referencia no disponible.";}
   try{
-    const manifest=await fetchJson(manifestUrlFor(job));
-    activeManifest=manifest;
-    if(manifest.preview_model){
-      const previewUrl=`${MODEL_ROOT}/${encodeURIComponent(job.jobId)}/${encodeURIComponent(manifest.preview_model)}`;
-      if(viewer.src!==previewUrl){
-        loading.hidden=false;
-        viewer.src=previewUrl;
-        if(qualityViewer)qualityViewer.src=previewUrl;
-        download.href=previewUrl;
-        download.download=`${job.jobId}-animated.glb`;
-      }
-    }
-    if(refImg.hidden && manifest.source && !/^https?:/i.test(manifest.source)){
-      refImg.onload=()=>{refImg.hidden=false;refEmpty.hidden=true;};
-      refImg.onerror=()=>{};
-      refImg.src=repoFileUrl(manifest.source);
-    }
-    const gate=manifest.quality_gate;
-    const tex=manifest.texture_gate||null;
-    if(gate && gate.passed===true){
-      qa.className="qa-card pass";
-      const faces=Number(gate.faces||0).toLocaleString();
-      const comps=Number(gate.components||0).toLocaleString();
-      const texLine=tex
-        ? "<span>Texture "+esc(tex.max_edge||"?")+"px · detail "+esc(Number(tex.mean_edge_variance||0).toFixed(1))+"</span>"
-        : "";
-      const refine=manifest.texture_refinement_pending
-        ? "<span class=\"qa-warn\">Texture refinement pending → target "+esc(manifest.requested_texture_target||"?")+"px</span>"
-        : "";
-      qa.innerHTML=`<strong>QA PASS</strong><span>${faces} faces · ${comps} components</span><span>Degenerate ${Number(gate.degenerate_ratio||0).toFixed(4)}</span>`+texLine+refine;
-    }else if(gate && gate.passed===false){
-      qa.className="qa-card fail";
-      qa.innerHTML=`<strong>QA REJECTED</strong><span>${esc((gate.reasons||[]).join(" · "))}</span>`;
+    const manifest=await fetchJson(manifestUrlFor(job));activeManifest=manifest;activeAnimationSafe=safeRigPreview(manifest);
+    const cleanUrl=modelUrlFor(job);
+    if(activeAnimationSafe){
+      const previewUrl=MODEL_ROOT+"/"+encodeURIComponent(job.jobId)+"/"+encodeURIComponent(manifest.preview_model);
+      if(viewer.src!==previewUrl){loading.hidden=false;viewer.src=previewUrl;if(qualityViewer)qualityViewer.src=previewUrl;}
+      download.href=previewUrl;download.download=job.jobId+"-animated.glb";
     }else{
-      qa.className="qa-card legacy";
-      qa.innerHTML="<strong>LEGACY MODEL</strong><span>Creado antes del nuevo Quality Gate.</span>";
+      if(viewer.src!==cleanUrl){loading.hidden=false;viewer.src=cleanUrl;if(qualityViewer)qualityViewer.src=cleanUrl;}
+      download.href=cleanUrl;download.download=job.jobId+".glb";
+      animationSelect.innerHTML="<option value=\"\">Static · rig QA required</option>";animationSelect.disabled=true;playButton.disabled=true;playButton.textContent="▶ Play";animationPlaying=false;
     }
-
+    if(refImg.hidden&&manifest.source&&!/^https?:/i.test(manifest.source)){refImg.onload=()=>{refImg.hidden=false;refEmpty.hidden=true;};refImg.onerror=()=>{};refImg.src=repoFileUrl(manifest.source);}
+    const gate=manifest.quality_gate,tex=manifest.texture_gate||null;
+    if(gate&&gate.passed===true){
+      qa.className="qa-card pass";const faces=Number(gate.faces||0).toLocaleString(),comps=Number(gate.components||0).toLocaleString();
+      const texLine=tex?"<span>Texture "+esc(tex.max_edge||"?")+"px · detail "+esc(Number(tex.mean_edge_variance||0).toFixed(1))+"</span>":"";
+      qa.innerHTML="<strong>MODEL QA PASS</strong><span>"+faces+" faces · "+comps+" components</span><span>Degenerate "+Number(gate.degenerate_ratio||0).toFixed(4)+"</span>"+texLine;
+    }else if(gate&&gate.passed===false){qa.className="qa-card fail";qa.innerHTML="<strong>MODEL QA REJECTED</strong><span>"+esc((gate.reasons||[]).join(" · "))+"</span>";}
+    else{qa.className="qa-card legacy";qa.innerHTML="<strong>LEGACY MODEL</strong><span>Static preview only until current quality gates pass.</span>";}
     const ch=manifest.character||null;
     if(ch){
-      const facial=ch.facial||{};
-      const secondary=ch.secondary_motion||{};
-      const deform=ch.deformation_qa||{};
-      const chips=[
-        ["Rig",!!ch.rig_ready],["Animation",!!ch.animation_ready],["Deform QA",deform.passed===true],
-        ["Jaw",!!facial.jaw],["Blink",!!(facial.blink_l&&facial.blink_r)],
-        ["Hair",!!secondary.hair_ready],["Cloth",!!secondary.cloth_ready]
-      ];
+      const facial=ch.facial||{},secondary=ch.secondary_motion||{},deform=ch.deformation_qa||{},rigSafe=safeRigPreview(manifest);
+      const chips=[["Rig",!!ch.rig_ready],["Animation",!!ch.animation_ready],["Deform QA",deform.passed===true],["Jaw",!!facial.jaw],["Blink",!!(facial.blink_l&&facial.blink_r)],["Hair",!!secondary.hair_ready],["Cloth",!!secondary.cloth_ready]];
       const clips=(ch.animation_clips||[]).map(x=>esc(x)).join(", ");
       const chipHtml=chips.map(pair=>"<span class=\"status-chip "+(pair[1]?"on":"off")+"\">"+esc(pair[0])+"</span>").join("");
-      characterBox.className="character-card "+(ch.rig_ready?"pass":"pending");
-      characterBox.innerHTML="<div class=\"character-status-row\">"+chipHtml+"</div>"
-        +"<div class=\"character-meta\"><strong>"+esc(ch.skeleton_type||"hayuya_humanoid_v1")+"</strong></div>"
-        +"<div class=\"character-meta\">"+(clips?"Clips: "+clips:"No embedded clips yet.")+"</div>"
-        +(deform.action_count?"<div class=\"character-meta\">Animation QA: "+esc(deform.action_count)+" clips sampled</div>":"");
+      characterBox.className="character-card "+(rigSafe?"pass":"pending");
+      characterBox.innerHTML=(rigSafe?"":"<div class=\"character-meta rig-blocked\"><strong>ANIMATION PREVIEW BLOCKED</strong> · clean static model preserved until Rig QA v2 passes.</div>")+"<div class=\"character-status-row\">"+chipHtml+"</div><div class=\"character-meta\"><strong>"+esc(ch.skeleton_type||"hayuya_humanoid_v1")+"</strong></div><div class=\"character-meta\">"+(clips?"QA clips: "+clips:"No QA-approved clips yet.")+"</div>"+(ch.weighted_joint_count?"<div class=\"character-meta\">Weighted joints: "+esc(ch.weighted_joint_count)+"</div>":"")+(deform.action_count?"<div class=\"character-meta\">Animation QA: "+esc(deform.action_count)+" clips sampled</div>":"");
     }else if(manifest.asset){
-      const asset=manifest.asset;
-      const systems=(asset.animation_systems||[]).join(", ");
-      const chips=[
-        ["Animation requested",!!asset.animation_requested],
-        ["Procedural",!!asset.procedural_motion_ready],
-        ["Mechanical rig",!!asset.mechanical_rig_ready]
-      ];
-      const chipHtml=chips.map(pair=>"<span class=\"status-chip "+(pair[1]?"on":"off")+"\">"+esc(pair[0])+"</span>").join("");
-      characterBox.className="character-card "+(asset.requires_profile_postprocess?"pending":"pass");
-      characterBox.innerHTML="<div class=\"character-status-row\">"+chipHtml+"</div>"
-        +"<div class=\"character-meta\"><strong>"+esc(asset.profile||manifest.asset_profile||"asset")+"</strong></div>"
-        +"<div class=\"character-meta\">Motion systems: "+esc(systems||"none selected")+"</div>"
-        +(asset.requires_profile_postprocess?"<div class=\"character-meta\">Profile-specific postprocess required before game-ready.</div>":"");
-    }else{
-      characterBox.className="character-card legacy";
-      characterBox.innerHTML="<strong>STATIC / LEGACY</strong><span>Este GLB todavía no tiene metadata Asset v2.</span>";
-    }
-  }catch(_){
-    qa.className="qa-card legacy";
-    qa.innerHTML="<strong>QA INFO N/A</strong><span>No hay manifest del gate para este modelo.</span>";
-    characterBox.className="character-card legacy";
-    characterBox.innerHTML="<strong>CHARACTER INFO N/A</strong><span>No pude leer metadata de rig.</span>";
-  }
+      const asset=manifest.asset,systems=(asset.animation_systems||[]).join(", ");characterBox.className="character-card "+(asset.requires_profile_postprocess?"pending":"pass");characterBox.innerHTML="<div class=\"character-meta\"><strong>"+esc(asset.profile||manifest.asset_profile||"asset")+"</strong></div><div class=\"character-meta\">Motion systems: "+esc(systems||"none selected")+"</div>";
+    }else{characterBox.className="character-card legacy";characterBox.innerHTML="<strong>STATIC / LEGACY</strong><span>No current Rig QA metadata.</span>";}
+  }catch(_){activeAnimationSafe=false;qa.className="qa-card legacy";qa.innerHTML="<strong>QA INFO N/A</strong><span>Static preview preserved.</span>";characterBox.className="character-card legacy";characterBox.innerHTML="<strong>RIG INFO N/A</strong><span>Animation stays blocked.</span>";}
 }
-
 function openViewer(job){
   if(job.state!=="done") return;
   activeJob=job;
   activeManifest=null;
+  activeAnimationSafe=false;
   pendingAnimationClip=null;
   const url=modelUrlFor(job);
   document.getElementById("viewerTitle").textContent=job.title;
@@ -306,6 +254,7 @@ function closeViewer(){
   playButton.disabled=true;
   animationPlaying=false;
   activeManifest=null;
+  activeAnimationSafe=false;
   pendingAnimationClip=null;
   const refImg=document.getElementById("viewerReference");
   refImg.hidden=true;
@@ -313,25 +262,16 @@ function closeViewer(){
   activeJob=null;
 }
 viewer.addEventListener("load",()=>{
-  loading.hidden=true;
-  errorBox.hidden=true;
-  const clips=Array.isArray(viewer.availableAnimations)?viewer.availableAnimations:[];
-  animationSelect.innerHTML="<option value=\"\">Static</option>"+clips.map(name=>"<option value=\""+esc(name)+"\">"+esc(name)+"</option>").join("");
-  animationSelect.disabled=clips.length===0;
-  playButton.disabled=clips.length===0;
+  loading.hidden=true;errorBox.hidden=true;
+  const allClips=Array.isArray(viewer.availableAnimations)?viewer.availableAnimations:[],allowed=compatibleAnimationClips(activeManifest);
+  const clips=activeAnimationSafe?allClips.filter(name=>allowed.size===0||allowed.has(name)):[];
+  animationSelect.innerHTML="<option value=\"\">"+(activeAnimationSafe?"Static":"Static · rig QA required")+"</option>"+clips.map(name=>"<option value=\""+esc(name)+"\">"+esc(name)+"</option>").join("");
+  animationSelect.disabled=clips.length===0;playButton.disabled=clips.length===0;
   if(clips.length){
-    const requested=pendingAnimationClip&&clips.includes(pendingAnimationClip)?pendingAnimationClip:null;
-    const preferred=requested||clips.find(x=>/zombie.*idle|idle|breath/i.test(x))||clips[0];
-    pendingAnimationClip=null;
-    animationSelect.value=preferred;
-    viewer.animationName=preferred;
-    if(qualityViewer){
-      qualityViewer.animationName=preferred;
-      try{qualityViewer.play({repetitions:Infinity});}catch(_){}
-    }
-    try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause animation";}
-    catch(_){animationPlaying=false;playButton.textContent="Play animation";}
-  }
+    const requested=pendingAnimationClip&&clips.includes(pendingAnimationClip)?pendingAnimationClip:null;const preferred=requested||clips.find(x=>/zombie.*idle|idle|breath/i.test(x))||clips[0];pendingAnimationClip=null;animationSelect.value=preferred;viewer.animationName=preferred;
+    if(qualityViewer){qualityViewer.animationName=preferred;try{qualityViewer.play({repetitions:Infinity});}catch(_){}}
+    try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause";}catch(_){animationPlaying=false;playButton.textContent="▶ Play";}
+  }else{try{viewer.pause();}catch(_){}try{qualityViewer&&qualityViewer.pause();}catch(_){}animationPlaying=false;playButton.textContent="▶ Play";}
 });
 viewer.addEventListener("error",()=>{loading.hidden=true;errorBox.hidden=false;});
 
@@ -439,7 +379,6 @@ const audioNext=document.getElementById("audioNext");
 const editorSearch=document.getElementById("editorSearch");
 const editorOnlyReady=document.getElementById("editorOnlyReady");
 const editorMobileSection=document.getElementById("editorMobileSection");
-const editorPreviewToggle=document.getElementById("editorPreviewToggle");
 const editorShell=editorModal.querySelector(".editor-shell");
 const libraryIndex=new Map();
 let libraryCache=null;
@@ -460,10 +399,7 @@ function setEditorPreviewStatus(text){
 }
 function editorModelUrl(){
   if(!activeJob)return "";
-  if(activeManifest&&activeManifest.preview_model){
-    return MODEL_ROOT+"/"+encodeURIComponent(activeJob.jobId)+"/"+encodeURIComponent(activeManifest.preview_model);
-  }
-  if(viewer&&viewer.src)return viewer.src;
+  if(safeRigPreview(activeManifest))return MODEL_ROOT+"/"+encodeURIComponent(activeJob.jobId)+"/"+encodeURIComponent(activeManifest.preview_model);
   return modelUrlFor(activeJob);
 }
 function syncEditorPreviewFromViewer(){
@@ -485,31 +421,13 @@ function syncEditorPreviewFromViewer(){
 
 function playEditorAnimation(item){
   if(!item||!item.clip)return false;
-  const clip=item.clip;
-  const clips=Array.isArray(editorViewer.availableAnimations)?editorViewer.availableAnimations:[];
-  if(clips.includes(clip)){
-    editorViewer.animationName=clip;
-    try{
-      editorViewer.play({repetitions:Infinity});
-      editorPreviewPlaying=true;
-      editorPreviewPlay.textContent="Pause";
-    }catch(_){}
-    setEditorPreviewStatus("Live preview · "+(item.label||clip));
-    return true;
-  }
+  if(!safeRigPreview(activeManifest)){setEditorPreviewStatus("Animation blocked · this model has not passed Rig QA v2. Static model preserved.");return false;}
+  const clip=item.clip,allowed=compatibleAnimationClips(activeManifest),clips=Array.isArray(editorViewer.availableAnimations)?editorViewer.availableAnimations:[];
+  if(clips.includes(clip)&&(allowed.size===0||allowed.has(clip))){editorViewer.animationName=clip;try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}catch(_){}setEditorPreviewStatus("Live preview · "+(item.label||clip));return true;}
   const bank=animationBankFor(item);
-  if(bank&&bank.model&&activeJob){
-    editorPendingAnimationClip=clip;
-    editorPendingAutoFirst=false;
-    const url=MODEL_ROOT+"/"+encodeURIComponent(activeJob.jobId)+"/"+encodeURIComponent(bank.model);
-    setEditorPreviewStatus("Loading real-model animation bank · "+(item.label||clip)+"…");
-    editorViewer.src=url;
-    return true;
-  }
-  setEditorPreviewStatus("Real model is not rigged for "+(item.label||clip)+" yet. No mannequin substitute.");
-  return false;
+  if(bank&&Array.isArray(bank.clips)&&bank.clips.includes(clip)&&activeJob){editorPendingAnimationClip=clip;editorPendingAutoFirst=false;editorViewer.src=MODEL_ROOT+"/"+encodeURIComponent(activeJob.jobId)+"/"+encodeURIComponent(bank.model);setEditorPreviewStatus("Loading verified real-model motion · "+(item.label||clip)+"…");return true;}
+  setEditorPreviewStatus("Motion is not QA-approved for this model. Static model preserved.");return false;
 }
-
 function quickLocalAvailability(item){
   const a=String(item&&item.availability||"local");
   return ["local","local_library"].includes(a);
@@ -728,19 +646,11 @@ function applyQuickSelection(){
   updateQuickSelectionUi();
 }
 editorViewer.addEventListener("load",()=>{
-  const clips=Array.isArray(editorViewer.availableAnimations)?editorViewer.availableAnimations:[];
-  if(editorPendingAnimationClip&&clips.includes(editorPendingAnimationClip)){
-    const requested=editorPendingAnimationClip;
-    editorPendingAnimationClip=null;
-    editorViewer.animationName=requested;
-    try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}catch(_){}
-    setEditorPreviewStatus("Live preview · "+requested);
-  }else if(clips.length){
-    setEditorPreviewStatus("Real model ready · "+clips.length+" embedded animation(s).");
-  }else{
-    editorPreviewPlaying=false;
-    setEditorPreviewStatus("Real model preview · static until its rig bank is ready.");
-  }
+  const allClips=Array.isArray(editorViewer.availableAnimations)?editorViewer.availableAnimations:[],allowed=compatibleAnimationClips(activeManifest);
+  const clips=safeRigPreview(activeManifest)?allClips.filter(x=>allowed.size===0||allowed.has(x)):[];
+  if(editorPendingAnimationClip&&clips.includes(editorPendingAnimationClip)){const requested=editorPendingAnimationClip;editorPendingAnimationClip=null;editorViewer.animationName=requested;try{editorViewer.play({repetitions:Infinity});editorPreviewPlaying=true;editorPreviewPlay.textContent="Pause";}catch(_){}setEditorPreviewStatus("Live preview · "+requested);}
+  else if(clips.length)setEditorPreviewStatus("Verified real model · "+clips.length+" QA-approved motion(s).");
+  else{try{editorViewer.pause();}catch(_){}editorPreviewPlaying=false;editorPreviewPlay.textContent="▶ Preview";setEditorPreviewStatus("Clean static model · motion stays blocked until Rig QA v2 passes.");}
 });
 editorViewer.addEventListener("error",()=>setEditorPreviewStatus("Preview file could not be loaded."));
 editorPreviewSelect.addEventListener("change",updateQuickSelectionUi);
@@ -894,9 +804,9 @@ async function loadLibraries(){
   return libraryCache;
 }
 function animationBankFor(item){
-  if(!activeManifest||!item)return null;
-  const banks=activeManifest.animation_banks||{};
-  return banks[item.source]||null;
+  if(!activeManifest||!item||!safeRigPreview(activeManifest))return null;
+  const banks=activeManifest.animation_banks||{},bank=banks[item.source]||null;
+  return safeAnimationBank(bank)?bank:null;
 }
 function playOrSwitchAnimation(item){
   if(!item||!item.clip)return false;
