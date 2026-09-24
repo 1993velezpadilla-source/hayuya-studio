@@ -113,7 +113,7 @@
 .editor-panel.active[data-editor-panel="package"]{display:block;margin-top:10px}
 .editor-bottom-dock{display:none}
 
-.viewer-actions-v5{display:block;padding:10px 12px 14px}
+.viewer-actions-v5{position:relative;z-index:30;display:block;padding:10px 12px 14px;background:#0e131c;isolation:isolate}
 .viewer-animation-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .viewer-animation-row select,.viewer-animation-row button{min-height:44px}
 .viewer-primary-dock{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:8px}
@@ -166,7 +166,8 @@
   .package-actions{grid-template-columns:1fr}
   .recipe-summary{margin:0}
 
-  .viewer-content{grid-template-rows:auto auto;overflow:auto}
+  .viewer-sheet{grid-template-rows:auto minmax(0,1fr) auto!important}
+  .viewer-content{position:relative;z-index:1;min-height:0;grid-template-columns:1fr;grid-template-rows:auto auto;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
   .viewer-stage{height:40vh;min-height:280px;max-height:380px}
   .viewer-stage model-viewer{height:100%;min-height:280px}
   .viewer-actions-v5{padding:8px 9px 12px}
