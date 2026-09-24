@@ -1,0 +1,46 @@
+name: HAYUYA Studio CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - hub.js
+      - hub.css
+      - tests/**
+      - .github/workflows/studio-ci.yml
+  workflow_dispatch:
+
+jobs:
+  static-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: JavaScript syntax
+        run: node --check hub.js
+      - name: Studio integrity audit
+        run: node tests/studio-audit.mjs
+
+  mobile-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install browser smoke dependency
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Start local Studio
+        run: |
+          python3 -m http.server 4173 >/tmp/hayuya-http.log 2>&1 &
+          echo $! >/tmp/hayuya-http.pid
+      - name: Mobile interaction smoke
+        env:
+          HAYUYA_SMOKE_URL: http://127.0.0.1:4173
+        run: node tests/studio-smoke.mjs
