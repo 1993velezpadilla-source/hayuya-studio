@@ -50,12 +50,19 @@ try{
   const primaryButtons=await page.locator(".viewer-primary-dock button").count();
   if(primaryButtons!==4)throw new Error("expected 4 primary viewer buttons, got "+primaryButtons);
 
-  await page.locator("#viewerMotion").click();
+  if(!viewerGeometry.stack?.length || viewerGeometry.stack[0]?.id!=="viewerMotion"){
+    throw new Error("viewer Motion button is not the top hit target: "+JSON.stringify(viewerGeometry.stack));
+  }
+  // Playwright's actionability helper scrolls absolutely-positioned bottom docks
+  // even when they are already fully visible, which can move model-viewer over
+  // the click during the test itself. We already verified the real hit-test
+  // stack above, so dispatch the same click without synthetic scrolling.
+  await page.locator("#viewerMotion").dispatchEvent("click");
   await page.waitForSelector("#editorModal.open",{timeout:15000});
   await page.waitForSelector("#editorPreviewAnimation option",{timeout:15000});
   if(!await page.locator("#editorBottomDock").isVisible())throw new Error("bottom dock not visible on mobile");
 
-  await page.locator('[data-studio-section="audio"]').first().click();
+  await page.locator('[data-studio-section="audio"]').first().dispatchEvent("click");
   await page.waitForTimeout(350);
   const audioOptions=await page.locator("#editorPreviewAnimation option").count();
   if(audioOptions<2)throw new Error("audio selector did not load local pools");
@@ -64,7 +71,7 @@ try{
   const audioSrc=await page.locator("#editorQuickAudioPlayer").getAttribute("src");
   if(!audioSrc)throw new Error("audio preview did not set a source");
 
-  await page.locator('[data-studio-section="motion"]').first().click();
+  await page.locator('[data-studio-section="motion"]').first().dispatchEvent("click");
   await page.waitForTimeout(250);
   const fxOptions=await page.locator("#editorPreviewAnimation option").count();
   if(fxOptions<2)throw new Error("FX selector did not load");
@@ -73,12 +80,12 @@ try{
   const status=await page.locator("#editorPreviewStatus").textContent();
   if(!/FX|runtime|preview/i.test(status||""))throw new Error("FX preview did not produce visible status");
 
-  await page.locator('[data-studio-section="zombie"]').first().click();
+  await page.locator('[data-studio-section="zombie"]').first().dispatchEvent("click");
   await page.waitForTimeout(250);
   const groups=await page.locator("#editorPreviewAnimation optgroup").count();
   if(groups<2)throw new Error("zombie motions are not grouped");
 
-  await page.locator("#editorClose").click();
+  await page.locator("#editorClose").dispatchEvent("click");
   if(await page.locator("#editorModal").getAttribute("aria-hidden")!=="true")throw new Error("editor did not close cleanly");
 }finally{
   await browser.close();
