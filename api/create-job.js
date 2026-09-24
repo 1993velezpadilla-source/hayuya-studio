@@ -55,13 +55,23 @@ module.exports=async function handler(req,res){
     res.setHeader("Allow","POST");
     return res.status(405).json({error:"POST only"});
   }
-  const token=process.env.HAYUYA_GITHUB_TOKEN||process.env.GITHUB_TOKEN||process.env.GH_TOKEN||"";
-  if(!token)return res.status(503).json({error:"HAYUYA GitHub writer is not configured."});
+  // Prefer a server-side secret, but allow a per-session browser token fallback.
+  // This keeps HAYUYA usable even when the Vercel writer secret has not been provisioned yet.
+  const suppliedToken=String(req.headers["x-hayuya-github-token"]||"").trim();
+  const token=process.env.HAYUYA_GITHUB_TOKEN||process.env.GITHUB_TOKEN||process.env.GH_TOKEN||suppliedToken;
+  if(!token)return res.status(503).json({
+    error:"HAYUYA GitHub writer is not configured.",
+    code:"github_not_configured",
+    needs_github_token:true
+  });
 
   const requiredPin=process.env.HAYUYA_EDITOR_PIN||"";
   if(requiredPin){
     const supplied=String(req.headers["x-hayuya-pin"]||"");
-    if(supplied!==requiredPin)return res.status(401).json({error:"Invalid Hayuya editor PIN."});
+    if(supplied!==requiredPin)return res.status(401).json({
+      error:"Invalid Hayuya editor PIN.",
+      code:"invalid_editor_pin"
+    });
   }
 
   const body=req.body&&typeof req.body==="object"?req.body:{};
@@ -186,8 +196,10 @@ module.exports=async function handler(req,res){
       message:"HAYUYA job queued. It will appear in the Hub automatically."
     });
   }catch(err){
-    return res.status(502).json({
-      error:"Could not queue HAYUYA job.",
+    const authFailure=!!(err&&(err.status===401||err.status===403));
+    return res.status(authFailure?401:502).json({
+      error:authFailure?"GitHub authorization failed.":"Could not queue HAYUYA job.",
+      code:authFailure?"github_auth_failed":"github_write_failed",
       detail:(err&&err.data&&err.data.message)||String(err&&err.message||err)
     });
   }
