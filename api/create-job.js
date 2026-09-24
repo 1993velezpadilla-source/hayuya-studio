@@ -96,7 +96,8 @@ module.exports=async function handler(req,res){
   const quality=["standard","high","ultra"].includes(body.texture_quality)?body.texture_quality:"high";
   const profile=quality==="ultra"?"ultra":quality==="high"?"monster":"game";
   const portable=quality==="ultra"?"flagship":"high";
-  const mode=assetProfile.startsWith("character.")?"character":
+  const mode=assetProfile==="auto"?"auto":
+    assetProfile.startsWith("character.")?"character":
     assetProfile==="environment.modular"?"architecture":"prop";
 
   const stamp=Date.now().toString(36);
