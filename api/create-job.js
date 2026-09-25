@@ -78,9 +78,12 @@ module.exports=async function handler(req,res){
   const title=String(body.title||"").trim().slice(0,120);
   if(!title)return res.status(400).json({error:"Title is required."});
   const images=Array.isArray(body.images)?body.images:[];
-  const primary=images.find(x=>x&&x.role==="primary");
+  const uploads=Array.isArray(body.uploads)?body.uploads:[];
+  if(images.length&&uploads.length)return res.status(400).json({error:"Send images or uploads, not both."});
+  const sourceItems=uploads.length?uploads:images;
+  const primary=sourceItems.find(x=>x&&x.role==="primary");
   if(!primary)return res.status(400).json({error:"Primary reference is required."});
-  if(images.length>16)return res.status(400).json({error:"Too many images; max 16 per web job."});
+  if(sourceItems.length>16)return res.status(400).json({error:"Too many images; max 16 per web job."});
 
   const allowedProfiles=new Set([
     "auto","character.humanoid","character.creature","weapon.firearm","weapon.melee",
@@ -110,33 +113,48 @@ module.exports=async function handler(req,res){
   const detailFiles=[];
   let geometryPath="";
 
-  for(let i=0;i<images.length;i++){
-    const img=images[i]||{};
-    const b64=cleanB64(img.data_b64);
-    const bytes=Math.floor(b64.length*3/4);
-    totalDecoded+=bytes;
-    if(bytes<256||bytes>3_000_000)return res.status(413).json({error:"Each image must be under 3 MB after phone optimization."});
+  for(let i=0;i<sourceItems.length;i++){
+    const img=sourceItems[i]||{};
+    const role=img.role==="primary"?"primary":img.role==="detail"?"detail":"view";
     const ext=extFor(String(img.mime||""),String(img.name||""));
     let path;
-    if(img.role==="primary"){
+    if(role==="primary"){
       path=`${root}/geometry/primary.${ext}`;
       geometryPath=path;
-    }else if(img.role==="detail"){
+    }else if(role==="detail"){
       path=`${root}/details/detail-${String(detailFiles.length+1).padStart(2,"0")}.${ext}`;
       detailFiles.push(path);
     }else{
       path=`${root}/references/view-${String(refFiles.length+1).padStart(2,"0")}.${ext}`;
       refFiles.push(path);
     }
-    blobEntries.push({path,b64});
+
+    if(uploads.length){
+      const sha=String(img.sha||"").trim().toLowerCase();
+      const bytes=Number(img.bytes||0);
+      if(!/^[0-9a-f]{40}$/.test(sha))return res.status(400).json({error:"Invalid staged image blob SHA."});
+      if(bytes<256||bytes>3_000_000)return res.status(413).json({error:"Each staged image must be under 3 MB."});
+      blobEntries.push({path,sha});
+    }else{
+      const b64=cleanB64(img.data_b64);
+      const bytes=Math.floor(b64.length*3/4);
+      totalDecoded+=bytes;
+      if(bytes<256||bytes>3_000_000)return res.status(413).json({error:"Each image must be under 3 MB after phone optimization."});
+      blobEntries.push({path,b64});
+    }
   }
-  if(totalDecoded>7_000_000)return res.status(413).json({error:"Combined image payload is too large; use fewer views or smaller phone images."});
+  // Legacy all-in-one uploads remain bounded. The Studio now stages each image
+  // separately as a Git blob so 6-16 references do not hit one giant request.
+  if(!uploads.length&&totalDecoded>7_000_000)return res.status(413).json({error:"Combined image payload is too large; update HAYUYA Studio or use fewer views."});
   if(!geometryPath)return res.status(400).json({error:"Primary reference is missing."});
 
   try{
     const blobs=[];
     for(const item of blobEntries){
-      blobs.push({path:item.path,sha:await createBlob(token,item.b64,"base64")});
+      blobs.push({
+        path:item.path,
+        sha:item.sha||await createBlob(token,item.b64,"base64")
+      });
     }
 
     const request={

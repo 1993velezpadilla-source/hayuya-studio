@@ -281,7 +281,7 @@ viewer.addEventListener("load",()=>{
   animationSelect.innerHTML="<option value=\"\">"+(activeAnimationSafe?"Static":"Static · rig QA required")+"</option>"+clips.map(name=>"<option value=\""+esc(name)+"\">"+esc(name)+"</option>").join("");
   animationSelect.disabled=clips.length===0;playButton.disabled=clips.length===0;
   if(clips.length){
-    const requested=pendingAnimationClip&&clips.includes(pendingAnimationClip)?pendingAnimationClip:null;const preferred=requested||clips.find(x=>/zombie.*idle|idle|breath/i.test(x))||clips[0];pendingAnimationClip=null;animationSelect.value=preferred;viewer.animationName=preferred;
+    const requested=pendingAnimationClip&&clips.includes(pendingAnimationClip)?pendingAnimationClip:null;const preferred=requested||clips.find(x=>/zombie.*idle/i.test(x))||clips.find(x=>/idle|breath/i.test(x))||clips[0];pendingAnimationClip=null;animationSelect.value=preferred;viewer.animationName=preferred;
     if(qualityViewer){qualityViewer.animationName=preferred;try{qualityViewer.play({repetitions:Infinity});}catch(_){}}
     try{viewer.play({repetitions:Infinity});animationPlaying=true;playButton.textContent="Pause";}catch(_){animationPlaying=false;playButton.textContent="▶ Play";}
   }else{try{viewer.pause();}catch(_){}try{qualityViewer&&qualityViewer.pause();}catch(_){}animationPlaying=false;playButton.textContent="▶ Play";}
@@ -1839,9 +1839,13 @@ async function optimizeImageFile(file,role){
     ctx.drawImage(bitmap,0,0,w,h);
     let blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",0.95));
     if(!blob)throw new Error("Could not encode reference image.");
-    // Keep Vercel/GitHub transport bounded without crushing the primary detail.
-    if(blob.size>2_500_000){
-      blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",0.88));
+    // Every reference is uploaded independently. Keep a conservative per-request
+    // ceiling so mobile/Vercel transport cannot silently become the image-count limit.
+    if(blob.size>1_800_000){
+      blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",0.86));
+    }
+    if(blob&&blob.size>1_800_000){
+      blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",0.78));
     }
     return {
       name:file.name.replace(/\.[^.]+$/,"")+".webp",
@@ -1855,6 +1859,34 @@ async function optimizeImageFile(file,role){
     bitmap.close();
   }
 }
+async function postCreatorUpload(image,retryPin=true,retryGithub=true){
+  const headers={"Content-Type":"application/json"};
+  const savedPin=savedEditorPin();
+  const savedGithubToken=getPersistentGithubToken();
+  if(savedPin)headers["X-HAYUYA-PIN"]=savedPin;
+  if(savedGithubToken)headers["X-HAYUYA-GITHUB-TOKEN"]=savedGithubToken;
+
+  const res=await fetch("/api/upload-reference",{method:"POST",headers,body:JSON.stringify(image)});
+  const data=await res.json().catch(()=>({}));
+
+  if(res.status===401&&data.code==="invalid_editor_pin"&&retryPin){
+    const pin=window.prompt("HAYUYA editor PIN");
+    if(pin!==null){
+      sessionStorage.setItem("hayuya_editor_pin",pin);
+      return postCreatorUpload(image,false,retryGithub);
+    }
+  }
+  const needsGithub=(res.status===503&&data.code==="github_not_configured")||
+    (res.status===401&&data.code==="github_auth_failed");
+  if(needsGithub&&retryGithub){
+    if(data.code==="github_auth_failed")clearPersistentGithubToken();
+    const token=requestPersistentGithubToken();
+    if(token)return postCreatorUpload(image,retryPin,false);
+  }
+  if(!res.ok)throw new Error((data.error||("HTTP "+res.status))+(data.detail?" · "+data.detail:""));
+  return data;
+}
+
 async function postCreator(payload,retryPin=true,retryGithub=true){
   const headers={"Content-Type":"application/json"};
   const savedPin=savedEditorPin();
@@ -1893,10 +1925,12 @@ async function submitCreator(){
   try{
     const files=creatorFiles();
     creatorStatus.textContent="Optimizing "+files.length+" reference image"+(files.length===1?"":"s")+"…";
-    const images=[];
+    const uploads=[];
     for(let i=0;i<files.length;i++){
-      creatorStatus.textContent="Preparing reference "+(i+1)+"/"+files.length+"…";
-      images.push(await optimizeImageFile(files[i].file,files[i].role));
+      creatorStatus.textContent="Optimizing reference "+(i+1)+"/"+files.length+"…";
+      const image=await optimizeImageFile(files[i].file,files[i].role);
+      creatorStatus.textContent="Uploading reference "+(i+1)+"/"+files.length+"…";
+      uploads.push(await postCreatorUpload(image));
     }
     creatorStatus.textContent="Writing one atomic HAYUYA job to GitHub…";
     const payload={
@@ -1905,7 +1939,7 @@ async function submitCreator(){
       weapon_family:document.getElementById("createWeaponFamily").value,
       texture_quality:document.getElementById("createQuality").value,
       animation_requested:document.getElementById("createAnimation").checked,
-      images
+      uploads
     };
     const result=await postCreator(payload);
     creatorStatus.textContent="QUEUED ✓ "+result.job_id;
