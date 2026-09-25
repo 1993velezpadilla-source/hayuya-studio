@@ -1831,7 +1831,9 @@ function blobToBase64(blob){
 async function optimizeImageFile(file,role){
   const bitmap=await createImageBitmap(file);
   try{
-    const maxEdge=role==="primary"?2048:role==="view"?1536:1280;
+    // Reference count is no longer limited by one giant request, so preserve
+    // face/detail evidence at the same spatial ceiling as the primary image.
+    const maxEdge=2048;
     const scale=Math.min(1,maxEdge/Math.max(bitmap.width,bitmap.height));
     const w=Math.max(1,Math.round(bitmap.width*scale));
     const h=Math.max(1,Math.round(bitmap.height*scale));
