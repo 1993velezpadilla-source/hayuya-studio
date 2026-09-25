@@ -652,7 +652,11 @@ editorQuickAudioPlayer.addEventListener("error",handleQuickAudioError);
 
 function stopFxPreview(){
   if(fxPreviewFrame){cancelAnimationFrame(fxPreviewFrame);fxPreviewFrame=0;}
-  editorViewer.removeAttribute("auto-rotate");editorViewer.orientation="0deg 0deg 0deg";fxPreviewStarted=0;
+  // Do not write orientation during model-viewer's scene teardown/update cycle.
+  // model-viewer 4.x can briefly have no active scene after toggling auto-rotate,
+  // and a same-tick orientation write can throw inside onUpdateScene.
+  editorViewer.removeAttribute("auto-rotate");
+  fxPreviewStarted=0;
 }
 function runFxPreview(item){
   stopFxPreview();const id=String(item&&item.id||""),system=String(item&&item.system||""),params=item&&item.params||{};
