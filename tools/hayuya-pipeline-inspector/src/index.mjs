@@ -43,13 +43,19 @@ try {
   console.log(`URL:    ${target.url}`);
   console.log(`Trace:  ${outFile}\n`);
 
+  const directWs = target.webSocketDebuggerUrl || null;
+  console.log(`CDP:    ${directWs ? "direct websocket" : "target id fallback"}`);
+  if (directWs) console.log(`WS:     ${directWs}`);
+  console.log("");
+
   recorder = new PipelineRecorder({
     host,
     port,
-    target: target.id,
+    target: directWs || target.id,
     outFile,
     captureBodies,
-    captureCallsiteSnippets
+    captureCallsiteSnippets,
+    onStage: (stage) => console.log(`[CDP] ${stage}`)
   });
 
   await recorder.connect();
@@ -82,9 +88,9 @@ try {
   }
 } catch (error) {
   console.error("\nInspector error:", error?.message || error);
-  console.error(
-    "\nLaunch a separate Chrome profile with remote debugging enabled, log in to Tripo yourself, then run this tool again."
-  );
+  console.error("\nCDP attach failed after /json/list succeeded.");
+  console.error("Keep Chrome + Wireless debugging open. Re-run after refreshing the ADB forward.");
+  if (error?.stack) console.error("\n", error.stack);
   process.exitCode = 1;
 } finally {
   if (recorder) await recorder.close().catch(() => {});
