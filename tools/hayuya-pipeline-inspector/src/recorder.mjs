@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import CDP from "chrome-remote-interface";
 import { redactBody, redactHeaders, redactObject, redactString, redactUrl } from "./redact.mjs";
+import { ChildTargetObserver } from "./child-targets.mjs";
 
 const DEFAULT_BODY_LIMIT = 1_000_000;
 const MAX_SCRIPT_SOURCE = 5_000_000;
@@ -91,6 +92,7 @@ export class PipelineRecorder {
     this.scriptSourceCache = new Map();
     this.startedAt = null;
     this.eventCount = 0;
+    this.childTargets = null;
   }
 
   async connect() {
@@ -123,6 +125,8 @@ export class PipelineRecorder {
     }
 
     await this.#installPageMarkers();
+    this.childTargets = new ChildTargetObserver(this.client, (type, data) => this.#emit(type, data));
+    await this.childTargets.start();
 
     Debugger.scriptParsed((params) => this.#onScriptParsed(params));
     Network.requestWillBeSent((params) => this.#onRequest(params));
@@ -202,6 +206,7 @@ export class PipelineRecorder {
 
   async close() {
     if (!this.client) return;
+    await this.childTargets?.stop().catch(() => {});
     await this.#emit("session.end", {
       endedAt: nowIso(),
       durationMs: Date.now() - this.startedAt,
