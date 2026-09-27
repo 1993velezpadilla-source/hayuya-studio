@@ -1,0 +1,30 @@
+name: Hayuya Tripo Benchmark CI
+
+on:
+  push:
+    branches:
+      - feature/hayuya-pipeline-inspector-v1
+    paths:
+      - "tools/hayuya-tripo-benchmark/**"
+      - ".github/workflows/hayuya-tripo-benchmark-ci.yml"
+  pull_request:
+    paths:
+      - "tools/hayuya-tripo-benchmark/**"
+      - ".github/workflows/hayuya-tripo-benchmark-ci.yml"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile benchmark scripts
+        run: |
+          python -m py_compile tools/hayuya-tripo-benchmark/run_official_api.py
+          python -m py_compile tools/hayuya-tripo-benchmark/audit_glb.py
+          python -m py_compile tools/hayuya-tripo-benchmark/compare_audits.py
+      - name: Validate public benchmark catalog
+        run: |
+          python -m json.tool tools/hayuya-tripo-benchmark/public_tripo_nun_catalog.json >/dev/null
