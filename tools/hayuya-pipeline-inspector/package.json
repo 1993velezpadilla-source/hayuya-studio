@@ -1,0 +1,17 @@
+{
+  "name": "hayuya-pipeline-inspector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "report": "node src/report.mjs",
+    "test:redact": "node src/redact.test.mjs"
+  },
+  "dependencies": {
+    "chrome-remote-interface": "0.34.0"
+  }
+}
