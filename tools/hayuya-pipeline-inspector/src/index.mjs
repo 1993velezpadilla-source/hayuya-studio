@@ -19,10 +19,18 @@ const port = Number(arg("port", "9222"));
 const outFile = resolve(arg("out", `captures/tripo-${Date.now()}.jsonl`));
 const captureBodies = !hasFlag("no-bodies");
 const captureCallsiteSnippets = !hasFlag("no-snippets");
+const urlContains = arg("url-contains", "");
 
 async function chooseTarget() {
   const targets = await CDP.List({ host, port });
   const pages = targets.filter((target) => target.type === "page");
+
+  if (urlContains) {
+    const exact = pages.find((target) => (target.url || "").includes(urlContains));
+    if (exact) return exact;
+    throw new Error(`No page target matched --url-contains "${urlContains}". Open that exact Tripo model page in Chrome first.`);
+  }
+
   const tripo = pages.find((target) => /studio\.tripo3d\.ai/i.test(target.url || ""));
   if (tripo) return tripo;
 
