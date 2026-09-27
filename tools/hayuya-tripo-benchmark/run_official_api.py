@@ -63,6 +63,34 @@ def preset_payload(name, file_token, seed):
             "face_limit": 2_000_000,
         }
 
+    if name == "h31-max":
+        return {
+            **common,
+            "texture": True,
+            "pbr": True,
+            "texture_quality": "extreme",
+            "texture_version": "v3.5-20260815",
+            "geometry_quality": "detailed",
+            "face_limit": 2_000_000,
+            "delight": True,
+            "texture_alignment": "original_image",
+        }
+
+    if name == "h31-max-autofix":
+        return {
+            **common,
+            "texture": True,
+            "pbr": True,
+            "texture_quality": "extreme",
+            "texture_version": "v3.5-20260815",
+            "geometry_quality": "detailed",
+            "face_limit": 2_000_000,
+            "delight": True,
+            "texture_alignment": "original_image",
+            "enable_image_autofix": True,
+            "orientation": "align_image",
+        }
+
     if name == "h31-ultra-autofix":
         return {
             **common,
@@ -194,7 +222,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
     ap.add_argument("--preset", default="h31-ultra",
-                    choices=["h31-ultra", "h31-ultra-autofix", "h31-parts", "h31-smart-lowpoly"])
+                    choices=["h31-ultra", "h31-max", "h31-max-autofix", "h31-ultra-autofix", "h31-parts", "h31-smart-lowpoly"])
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--out", default="benchmark-output")
     args = ap.parse_args()
