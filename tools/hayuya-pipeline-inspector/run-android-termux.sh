@@ -46,6 +46,13 @@ CONNECTED="$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')"
 
 if [ -z "${CONNECTED:-}" ]; then
   echo
+  echo "No active ADB transport yet."
+  echo "For phone-to-itself debugging, prefer loopback:"
+  echo "  adb connect 127.0.0.1:DEBUG_PORT"
+  echo
+  echo "To discover the current TLS connect port, try:"
+  echo "  adb mdns services"
+  echo
   echo "No authorized Android debug connection is active."
   echo
   echo "On this phone:"
