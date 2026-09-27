@@ -71,12 +71,27 @@ const starts = new Map();
 const headers = new Map();
 const ends = new Map();
 const markers = [];
+const workerStarts = new Map();
+const workerHeaders = new Map();
+const workerEnds = new Map();
+const scriptEvents = [];
 
 for (const e of events) {
   if (e.type === "request.start") starts.set(e.data.requestId, e);
   else if (e.type === "response.headers") headers.set(e.data.requestId, e);
   else if (e.type === "request.end") ends.set(e.data.requestId, e);
   else if (e.type === "page.marker" || e.type === "user.mark") markers.push(e);
+  else if (e.type === "worker.request.start") {
+    const key = `${e.data.sessionId}:${e.data.params?.requestId}`;
+    workerStarts.set(key, e);
+  } else if (e.type === "worker.response.headers") {
+    const key = `${e.data.sessionId}:${e.data.params?.requestId}`;
+    workerHeaders.set(key, e);
+  } else if (e.type === "worker.request.end") {
+    const key = `${e.data.sessionId}:${e.data.params?.requestId}`;
+    workerEnds.set(key, e);
+  }
+  if (e.type === "script.parsed" || e.type === "worker.script.parsed") scriptEvents.push(e);
 }
 
 const rows = [...starts.values()].map((e) => {
@@ -96,6 +111,30 @@ const rows = [...starts.values()].map((e) => {
     postData: e.data.postData,
     responseBody: end?.data?.body,
     callsite
+  };
+  row.phase = phaseFor(row);
+  return row;
+}).sort((a, b) => a.seq - b.seq);
+
+const workerRows = [...workerStarts.entries()].map(([key, e]) => {
+  const h = workerHeaders.get(key);
+  const end = workerEnds.get(key);
+  const p = e.data.params || {};
+  const row = {
+    seq: e.seq,
+    relMs: e.relMs,
+    sessionId: e.data.sessionId,
+    targetType: e.data.targetType,
+    targetUrl: e.data.targetUrl,
+    requestId: p.requestId,
+    method: p.method,
+    url: p.url,
+    host: hostFor(p.url),
+    status: h?.data?.params?.status,
+    mimeType: h?.data?.params?.mimeType,
+    postData: p.postData,
+    bytes: end?.data?.params?.encodedDataLength,
+    initiator: p.initiator
   };
   row.phase = phaseFor(row);
   return row;
@@ -196,6 +235,7 @@ const graph = {
   summary: {
     events: events.length,
     requests: rows.length,
+    workerRequests: workerRows.length,
     hosts: [...new Set(rows.map((r) => r.host).filter(Boolean))].length,
     generateMarkers: generateMarkers.length,
     causalEdges: uniqueEdges.length
@@ -218,7 +258,8 @@ lines.push("# Hayuya Pipeline Inspector Report", "");
 lines.push(`Source: \`${basename(inputPath)}\``, "");
 lines.push("## Capture summary", "");
 lines.push(`- Events: **${events.length}**`);
-lines.push(`- Network requests: **${rows.length}**`);
+lines.push(`- Page network requests: **${rows.length}**`);
+lines.push(`- Worker/service-worker requests: **${workerRows.length}**`);
 lines.push(`- Hosts contacted: **${graph.summary.hosts}**`);
 lines.push(`- Generate markers found: **${generateMarkers.length}**`);
 lines.push(`- Causal edges: **${uniqueEdges.length}**`, "");
@@ -232,6 +273,29 @@ for (const row of rows) {
     : "";
   const safe = (x) => String(x ?? "").replaceAll("|", "\\|").replaceAll("\n", " ");
   lines.push(`| ${row.relMs} | ${safe(row.phase)} | ${safe(row.method)} | ${safe(row.status)} | ${safe(row.host)} | ${safe(shortUrl(row.url, 85))} | ${safe(cs)} |`);
+}
+
+if (workerRows.length) {
+  lines.push("", "## Worker / Service Worker network timeline", "");
+  lines.push("| +ms | Target | Phase | Method | Status | Host | Request |");
+  lines.push("| ---: | --- | --- | --- | ---: | --- | --- |");
+  for (const row of workerRows) {
+    const safe = (x) => String(x ?? "").replaceAll("|", "\\|").replaceAll("\n", " ");
+    lines.push(`| ${row.relMs} | ${safe(row.targetType)} | ${safe(row.phase)} | ${safe(row.method)} | ${safe(row.status)} | ${safe(row.host)} | ${safe(shortUrl(row.url, 95))} |`);
+  }
+}
+
+if (scriptEvents.length) {
+  lines.push("", "## Browser-visible script inventory", "");
+  lines.push("| +ms | Context | Script | Source map |");
+  lines.push("| ---: | --- | --- | --- |");
+  for (const e of scriptEvents.slice(0, 500)) {
+    const isWorker = e.type === "worker.script.parsed";
+    const p = isWorker ? (e.data.params || {}) : e.data;
+    const context = isWorker ? (e.data.targetType || "worker") : "page";
+    const safe = (x) => String(x ?? "").replaceAll("|", "\\|").replaceAll("\n", " ");
+    lines.push(`| ${e.relMs} | ${safe(context)} | ${safe(shortUrl(p.url || "(inline)", 90))} | ${safe(shortUrl(p.sourceMapURL || "", 90))} |`);
+  }
 }
 
 lines.push("", "## Strong causal links", "");
