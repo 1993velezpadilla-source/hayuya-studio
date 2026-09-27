@@ -1,0 +1,48 @@
+name: Hayuya Tripo Public Model Audit
+
+on:
+  push:
+    branches:
+      - feature/hayuya-pipeline-inspector-v1
+    paths:
+      - "tools/hayuya-tripo-public-audit/**"
+      - ".github/workflows/hayuya-tripo-public-model-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TRIPO_MODEL_URL: "https://studio.tripo3d.ai/es/3d-model/spectral-hooded-figure-with-tattered-veil-and-ornate-robes-stained-sh-da39b7ef-9ee9-4755-a138-c35db7238628"
+      AUDIT_OUT: "public-audit-output"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install auditor
+        working-directory: tools/hayuya-tripo-public-audit
+        run: npm install --ignore-scripts
+
+      - name: Install Chromium
+        working-directory: tools/hayuya-tripo-public-audit
+        run: npx playwright install --with-deps chromium
+
+      - name: Audit public Stained Shade page
+        working-directory: tools/hayuya-tripo-public-audit
+        run: npm run audit
+
+      - name: Publish audit artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stained-shade-tripo-public-audit-${{ github.run_id }}
+          path: tools/hayuya-tripo-public-audit/public-audit-output/**
+          if-no-files-found: warn
+          retention-days: 30
