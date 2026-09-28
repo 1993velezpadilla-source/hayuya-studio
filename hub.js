@@ -2,7 +2,7 @@ const REPO="1993velezpadilla-source/config-old-3";
 const WORKFLOW="hayuya-queue.yml";
 const BRANCH="art/hayuya-monster-v1";
 const ACTIONS_API=`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?branch=${encodeURIComponent(BRANCH)}&per_page=40`;
-const HUB_API=`https://api.github.com/repos/${REPO}/issues/55/comments?per_page=100`;
+const HUB_API=`https://api.github.com/repos/${REPO}/issues/55/comments`;
 const RAW_ROOT=`https://raw.githubusercontent.com/${REPO}/refs/heads/${BRANCH}`;
 const MODEL_ROOT=`${RAW_ROOT}/hayuya/models`;
 
@@ -102,11 +102,20 @@ async function fetchJson(url){
   if(!res.ok) throw new Error(`GitHub API ${res.status}`);
   return res.json();
 }
+async function fetchHubComments(){
+  const all=[];
+  for(let page=1;page<=10;page++){
+    const batch=await fetchJson(`${HUB_API}?per_page=100&page=${page}`);
+    all.push(...batch);
+    if(batch.length<100) break;
+  }
+  return all;
+}
 async function load(){
   const btn=document.getElementById("refresh");
   btn.disabled=true;
   try{
-    const [actionResult,hubResult]=await Promise.allSettled([fetchJson(ACTIONS_API),fetchJson(HUB_API)]);
+    const [actionResult,hubResult]=await Promise.allSettled([fetchJson(ACTIONS_API),fetchHubComments()]);
     const byId=new Map();
 
     if(actionResult.status==="fulfilled"){
