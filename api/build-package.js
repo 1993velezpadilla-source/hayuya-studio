@@ -1,6 +1,6 @@
 const REPO="1993velezpadilla-source/config-old-3";
 const WORKFLOW="hayuya-character-package.yml";
-const REF="art/hayuya-monster-v1";
+const REF="art/hayuya-core-generalize-v1";
 
 module.exports=async function handler(req,res){
   if(req.method!=="POST"){
