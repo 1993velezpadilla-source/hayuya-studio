@@ -271,23 +271,24 @@ async function loadPreviewMetadata(job){
   refImg.hidden=true;refImg.removeAttribute("src");refEmpty.hidden=false;refEmpty.textContent="Buscando referencia…";
   qa.className="qa-card";qa.textContent="Leyendo QA…";characterBox.className="character-card";characterBox.textContent="Leyendo rig…";
   try{
-    const request=await fetchJson(requestUrlFor(job));const input=request.geometry_input||"";
-    if(input&&!request.source_repo){refImg.onload=()=>{refImg.hidden=false;refEmpty.hidden=true;};refImg.onerror=()=>{refImg.hidden=true;refEmpty.hidden=false;refEmpty.textContent="Referencia no disponible.";};refImg.src=repoFileUrl(input);}
+    const request=await fetchRepoJson(requestPathFor(job));const input=request.geometry_input||"";
+    if(input&&!request.source_repo)await setRepoImage(refImg,input,refEmpty);
     else refEmpty.textContent=input?"Referencia externa.":"Sin referencia registrada.";
   }catch(_){refEmpty.textContent="Referencia no disponible.";}
   try{
-    const manifest=await fetchJson(manifestUrlFor(job));activeManifest=manifest;activeAnimationSafe=safeRigPreview(manifest);
-    const cleanUrl=modelUrlFor(job);
+    const manifest=await fetchRepoJson(manifestPathFor(job));activeManifest=manifest;activeAnimationSafe=safeRigPreview(manifest);
     if(activeAnimationSafe){
-      const previewUrl=MODEL_ROOT+"/"+encodeURIComponent(job.jobId)+"/"+encodeURIComponent(manifest.preview_model);
-      if(viewer.src!==previewUrl){loading.hidden=false;viewer.src=previewUrl;if(qualityViewer)qualityViewer.src=previewUrl;}
+      const previewPath=`hayuya/models/${job.jobId}/${manifest.preview_model}`;
+      const previewUrl=await repoObjectUrl(previewPath);
+      loading.hidden=false;viewer.src=previewUrl;if(qualityViewer)qualityViewer.src=previewUrl;
       download.href=previewUrl;download.download=job.jobId+"-animated.glb";
     }else{
-      if(viewer.src!==cleanUrl){loading.hidden=false;viewer.src=cleanUrl;if(qualityViewer)qualityViewer.src=cleanUrl;}
+      const cleanUrl=await repoObjectUrl(modelPathFor(job));
+      loading.hidden=false;viewer.src=cleanUrl;if(qualityViewer)qualityViewer.src=cleanUrl;
       download.href=cleanUrl;download.download=job.jobId+".glb";
       animationSelect.innerHTML="<option value=\"\">Static · rig QA required</option>";animationSelect.disabled=true;playButton.disabled=true;playButton.textContent="▶ Play";animationPlaying=false;
     }
-    if(refImg.hidden&&manifest.source&&!/^https?:/i.test(manifest.source)){refImg.onload=()=>{refImg.hidden=false;refEmpty.hidden=true;};refImg.onerror=()=>{};refImg.src=repoFileUrl(manifest.source);}
+    if(refImg.hidden&&manifest.source&&!/^https?:/i.test(manifest.source))await setRepoImage(refImg,manifest.source,refEmpty);
     const gate=manifest.quality_gate,tex=manifest.texture_gate||null;
     if(gate&&gate.passed===true){
       qa.className="qa-card pass";const faces=Number(gate.faces||0).toLocaleString(),comps=Number(gate.components||0).toLocaleString();
@@ -314,25 +315,28 @@ function openViewer(job){
   activeManifest=null;
   activeAnimationSafe=false;
   pendingAnimationClip=null;
-  const url=modelUrlFor(job);
+  clearRepoObjectUrls();
   document.getElementById("viewerTitle").textContent=job.title;
   document.getElementById("viewerJobId").textContent=job.jobId;
   loading.hidden=false;
   errorBox.hidden=true;
   viewer.removeAttribute("src");
+  if(qualityViewer)qualityViewer.removeAttribute("src");
   animationSelect.innerHTML="<option value=\"\">Static</option>";
   animationSelect.disabled=true;
   playButton.disabled=true;
   playButton.textContent="Play animation";
   animationPlaying=false;
-  viewer.src=url;
-  if(qualityViewer)qualityViewer.src=url;
-  download.href=url;
+  download.removeAttribute("href");
   download.download=`${job.jobId}.glb`;
   modal.classList.add("open");
   modal.setAttribute("aria-hidden","false");
   document.body.classList.add("modal-open");
-  loadPreviewMetadata(job);
+  loadPreviewMetadata(job).catch(err=>{
+    loading.hidden=true;
+    errorBox.hidden=false;
+    errorBox.textContent="No pude cargar el resultado privado: "+err.message;
+  });
 }
 function closeViewer(){
   modal.classList.remove("open");
@@ -352,6 +356,7 @@ function closeViewer(){
   const refImg=document.getElementById("viewerReference");
   refImg.hidden=true;
   refImg.removeAttribute("src");
+  clearRepoObjectUrls();
   activeJob=null;
 }
 viewer.addEventListener("load",()=>{
@@ -495,8 +500,7 @@ function setEditorPreviewStatus(text){
 }
 function editorModelUrl(){
   if(!activeJob)return "";
-  if(safeRigPreview(activeManifest))return MODEL_ROOT+"/"+encodeURIComponent(activeJob.jobId)+"/"+encodeURIComponent(activeManifest.preview_model);
-  return modelUrlFor(activeJob);
+  return viewer&&viewer.src?viewer.src:"";
 }
 function syncEditorPreviewFromViewer(){
   const url=editorModelUrl();
