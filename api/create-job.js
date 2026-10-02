@@ -1,5 +1,5 @@
 const REPO="1993velezpadilla-source/config-old-3";
-const BRANCH="art/hayuya-monster-v1";
+const BRANCH="art/hayuya-core-generalize-v1";
 const API="https://api.github.com";
 
 function ghHeaders(token){
@@ -83,7 +83,7 @@ module.exports=async function handler(req,res){
   const sourceItems=uploads.length?uploads:images;
   const primary=sourceItems.find(x=>x&&x.role==="primary");
   if(!primary)return res.status(400).json({error:"Primary reference is required."});
-  if(sourceItems.length>16)return res.status(400).json({error:"Too many images; max 16 per web job."});
+  if(sourceItems.length>48)return res.status(400).json({error:"Too many images; max 48 per web job."});
 
   const allowedProfiles=new Set([
     "auto","character.humanoid","character.creature","weapon.firearm","weapon.melee",
@@ -174,7 +174,7 @@ module.exports=async function handler(req,res){
       texture_quality:quality,
       portable_target:portable,
       gpu_vram:24,
-      backends:"triposg,trellis2,trellis,instantmesh,triposr",
+      backends:"hunyuan3d_2_1,trellis2,triposg,spar3d,triposr",
       retry_token:"web-"+stamp
     };
     const requestPath=`hayuya/jobs/requests/${jobId}.json`;
