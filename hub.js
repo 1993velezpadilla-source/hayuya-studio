@@ -1,6 +1,6 @@
 const REPO="1993velezpadilla-source/config-old-3";
 const WORKFLOW="hayuya-queue.yml";
-const BRANCH="art/hayuya-monster-v1";
+const BRANCH="art/hayuya-core-generalize-v1";
 const ACTIONS_API=`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?branch=${encodeURIComponent(BRANCH)}&per_page=40`;
 const HUB_API=`https://api.github.com/repos/${REPO}/issues/55/comments`;
 const RAW_ROOT=`https://raw.githubusercontent.com/${REPO}/refs/heads/${BRANCH}`;
@@ -1695,8 +1695,8 @@ function acceptedCreatorImages(files){
 }
 function creatorLimitFor(input){
   if(input===createPrimary)return 1;
-  if(input===createViews)return 7;
-  return 8;
+  if(input===createViews)return 31;
+  return 16;
 }
 function creatorInputFiles(input){
   if(creatorPicked.has(input))return creatorPicked.get(input)||[];
@@ -1777,8 +1777,8 @@ function creatorFiles(){
   const details=creatorInputFiles(createDetails);
   return [
     ...primary.slice(0,1).map((file,index)=>({file,role:"primary",input:createPrimary,index})),
-    ...views.slice(0,7).map((file,index)=>({file,role:"view",input:createViews,index})),
-    ...details.slice(0,8).map((file,index)=>({file,role:"detail",input:createDetails,index}))
+    ...views.slice(0,31).map((file,index)=>({file,role:"view",input:createViews,index})),
+    ...details.slice(0,16).map((file,index)=>({file,role:"detail",input:createDetails,index}))
   ];
 }
 function releaseCreatorPreviewUrls(){
