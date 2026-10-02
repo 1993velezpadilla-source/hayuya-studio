@@ -28,6 +28,13 @@ function parseTitle(run){
   let text=(run.display_title||"").replace(/^HAYUYA\s*•\s*/i,"").trim();
   const match=text.match(/^HAYUYA_JOB\s+(.+?)\s*::\s*([^:]+?)\s*::\s*(.+)$/i);
   if(match) return {owner:match[1].trim(),jobId:match[2].trim(),title:match[3].trim()};
+
+  const queued=text.match(/^hayuya:\s*queue web model\s+([A-Za-z0-9._-]+)/i);
+  if(queued)return {owner:"HAYUYA_WEB",jobId:queued[1],title:queued[1]};
+
+  const rerun=text.match(/^hayuya:\s*rerun\s+([A-Za-z0-9._-]+)\s+on\s+generalized\s+core/i);
+  if(rerun)return {owner:"HAYUYA_WEB",jobId:rerun[1],title:rerun[1]};
+
   return {owner:"HAYUYA",jobId:`run-${run.run_number}`,title:text||"Model job"};
 }
 function stateOf(run){
@@ -61,6 +68,15 @@ function age(iso){
   return `${Math.floor(sec/86400)}d ago`;
 }
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));}
+function modelPathFor(job){
+  return `hayuya/models/${job.jobId}/model.glb`;
+}
+function manifestPathFor(job){
+  return `hayuya/models/${job.jobId}/manifest.json`;
+}
+function requestPathFor(job){
+  return `hayuya/jobs/requests/${job.jobId}.json`;
+}
 function modelUrlFor(job){
   return `${MODEL_ROOT}/${encodeURIComponent(job.jobId)}/model.glb`;
 }
@@ -72,6 +88,52 @@ function requestUrlFor(job){
 }
 function repoFileUrl(path){
   return `${RAW_ROOT}/${String(path||"").replace(/^\/+/, "")}`;
+}
+function githubContentsUrl(path){
+  const clean=String(path||"").replace(/^\/+/, "");
+  const encoded=clean.split("/").map(encodeURIComponent).join("/");
+  return `https://api.github.com/repos/${REPO}/contents/${encoded}?ref=${encodeURIComponent(BRANCH)}`;
+}
+function githubReadHeaders(accept="application/vnd.github+json"){
+  const headers={"Accept":accept};
+  const token=getPersistentGithubToken();
+  if(token)headers["Authorization"]="Bearer "+token;
+  return headers;
+}
+async function fetchRepoBlob(path){
+  const res=await fetch(githubContentsUrl(path),{
+    headers:githubReadHeaders("application/vnd.github.raw+json"),
+    cache:"no-store"
+  });
+  if(!res.ok)throw new Error(`GitHub file ${res.status}: ${path}`);
+  return res.blob();
+}
+async function fetchRepoJson(path){
+  const blob=await fetchRepoBlob(path);
+  return JSON.parse(await blob.text());
+}
+let activeRepoObjectUrls=[];
+function rememberRepoObjectUrl(url){
+  activeRepoObjectUrls.push(url);
+  return url;
+}
+function clearRepoObjectUrls(){
+  activeRepoObjectUrls.forEach(url=>{try{URL.revokeObjectURL(url);}catch(_){}});
+  activeRepoObjectUrls=[];
+}
+async function repoObjectUrl(path){
+  return rememberRepoObjectUrl(URL.createObjectURL(await fetchRepoBlob(path)));
+}
+async function setRepoImage(img,path,onMissing){
+  try{
+    const url=await repoObjectUrl(path);
+    img.onload=()=>{img.hidden=false;if(onMissing)onMissing.hidden=true;};
+    img.onerror=()=>{img.hidden=true;if(onMissing){onMissing.hidden=false;onMissing.textContent="Referencia no disponible.";}};
+    img.src=url;
+  }catch(_){
+    img.hidden=true;
+    if(onMissing){onMissing.hidden=false;onMissing.textContent="Referencia no disponible.";}
+  }
 }
 function render(){
   const list=document.getElementById("jobs");
@@ -98,7 +160,10 @@ function render(){
     </button>`).join(""):`<div class="empty">No hay trabajos en esta vista.</div>`;
 }
 async function fetchJson(url){
-  const res=await fetch(url,{headers:{"Accept":"application/vnd.github+json"},cache:"no-store"});
+  const res=await fetch(url,{
+    headers:githubReadHeaders("application/vnd.github+json"),
+    cache:"no-store"
+  });
   if(!res.ok) throw new Error(`GitHub API ${res.status}`);
   return res.json();
 }
@@ -120,7 +185,13 @@ async function load(){
 
     if(actionResult.status==="fulfilled"){
       (actionResult.value.workflow_runs||[])
-        .filter(r=>(r.event==="push"||r.event==="workflow_dispatch") && /HAYUYA_JOB/i.test(r.display_title||""))
+        .filter(r=>{
+          if(!(r.event==="push"||r.event==="workflow_dispatch"))return false;
+          const title=String(r.display_title||"");
+          return /HAYUYA_JOB/i.test(title)
+            || /hayuya:\s*queue web model\s+[A-Za-z0-9._-]+/i.test(title)
+            || /hayuya:\s*rerun\s+[A-Za-z0-9._-]+\s+on\s+generalized\s+core/i.test(title);
+        })
         .map(r=>{
           const meta=parseTitle(r);
           return {...meta,state:stateOf(r),url:r.html_url,runNumber:r.run_number,createdAt:r.updated_at||r.created_at};
