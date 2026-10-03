@@ -5,7 +5,11 @@ import shutil
 from dataclasses import asdict
 from pathlib import Path
 
-from threedh.appearance import (\n    BlenderAppearanceTransfer,\n    appearance_regression_reason,\n    has_surface_appearance,\n)
+from threedh.appearance import (
+    BlenderAppearanceTransfer,
+    appearance_regression_reason,
+    has_surface_appearance,
+)
 from threedh.backends.base import GeometryBackend, RefinerBackend
 from threedh.backends.trellis import TrellisBackend
 from threedh.backends.triposf import TripoSFRefiner
