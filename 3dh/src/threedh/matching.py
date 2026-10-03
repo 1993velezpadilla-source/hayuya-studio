@@ -114,8 +114,13 @@ def multiview_consistency(
             if source_diversity < 0.12:
                 weighted_alignment.append(1.0)
             else:
-                expected = max(0.20, source_diversity)
-                weighted_alignment.append(float(np.clip(angular / expected, 0.0, 1.0)))
+                # Source appearance diversity is not a calibrated camera angle.
+                # Three strongly different observations can legitimately be ~120°
+                # apart, so map source diversity to a softer angular expectation.
+                expected = max(0.16, 0.70 * source_diversity)
+                weighted_alignment.append(
+                    float(np.clip(angular / expected, 0.0, 1.0))
+                )
 
     consistency = float(np.mean(weighted_alignment)) if weighted_alignment else 1.0
     metrics = {
