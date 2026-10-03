@@ -73,6 +73,7 @@ def main() -> int:
         min_visual_score=args.min_visual_score,
         min_geometry_score=args.min_geometry_score,
         require_texture=True,
+        require_gaussian_oracle=True,
         required_pbr_channels=required,
     )
     gate.update(
