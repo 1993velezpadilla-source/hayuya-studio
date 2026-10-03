@@ -15,6 +15,7 @@ from threedh.backends.trellis import TrellisBackend
 from threedh.backends.triposf import TripoSFRefiner
 from threedh.backends.triposg import TripoSGBackend
 from threedh.input_quality import inspect_sources
+from threedh.consensus import annotate_cross_engine_consensus
 from threedh.models import Candidate, GenerationRequest, GenerationResult
 from threedh.oracle import TripoSplatOracle, apply_oracle_score
 from threedh.quality import evaluate
@@ -180,6 +181,7 @@ class ThreeDHEngine:
         if not candidates:
             raise RuntimeError(f"All 3DH candidate generators failed: {failures}")
 
+        annotate_cross_engine_consensus(candidates)
         candidates.sort(key=lambda c: c.score, reverse=True)
         selected = candidates[0]
 
