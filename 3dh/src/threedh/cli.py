@@ -24,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=-1,
         help="TripoSG face cap; -1 preserves the full-resolution master (default)",
     )
-    p.add_argument("--texture-size", type=int, default=2048)
+    p.add_argument("--texture-size", type=int, default=4096)
     p.add_argument("--refine-resolution", type=int, choices=[256, 512, 1024], default=1024)
     p.add_argument("--no-refine", action="store_true")
     p.add_argument(
