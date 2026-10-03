@@ -80,3 +80,16 @@ def test_aaa_gate_accepts_strong_multiview_assignment():
     candidate.metadata["multiview_consistency_score"] = 88.0
     report = evaluate_aaa_gate(candidate)
     assert report["passed"]
+
+
+def test_aaa_gate_rejects_duplicate_files_as_fake_multiview():
+    candidate = good_candidate()
+    candidate.metadata["visual_source_count"] = 3
+    candidate.metadata["unique_source_observations"] = 1
+    candidate.metadata["multiview_consistency_score"] = 100.0
+    report = evaluate_aaa_gate(candidate)
+    assert not report["passed"]
+    assert any(
+        "one unique camera observation" in reason
+        for reason in report["reasons"]
+    )
