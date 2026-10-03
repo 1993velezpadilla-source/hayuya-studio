@@ -7,7 +7,7 @@ from pathlib import Path
 
 from threedh.models import Candidate, GenerationRequest, MeshMetrics
 
-PIPELINE_STATE_VERSION = "3dh-0.5.0"
+PIPELINE_STATE_VERSION = "3dh-0.6.0"
 
 
 def _sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
