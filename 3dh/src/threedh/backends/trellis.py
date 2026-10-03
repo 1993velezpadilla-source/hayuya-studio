@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 from threedh.models import Candidate, GenerationRequest
 
 from .base import GeometryBackend
-from .process import run_checked
+from .process import python_for_backend, run_checked
 
 
 class TrellisBackend(GeometryBackend):
@@ -22,7 +21,7 @@ class TrellisBackend(GeometryBackend):
         out = work_dir / f"trellis-s{seed}.glb"
         runner = Path(__file__).resolve().parents[1] / "runners" / "trellis_runner.py"
         cmd = [
-            sys.executable,
+            python_for_backend("trellis"),
             str(runner),
             "--repo",
             str(self.root),
@@ -44,5 +43,9 @@ class TrellisBackend(GeometryBackend):
             backend=self.name,
             seed=seed,
             mesh_path=out,
-            metadata={"log_tail": log[-2000:], "source_views": len(request.images)},
+            metadata={
+                "log_tail": log[-2000:],
+                "source_views": len(request.images),
+                "python_executable": python_for_backend("trellis"),
+            },
         )
