@@ -1,6 +1,13 @@
+from pathlib import Path
+
+import numpy as np
 from PIL import Image, ImageDraw
 
-from threedh.visual import histogram_similarity, silhouette_iou
+from threedh.visual import (
+    histogram_similarity,
+    render_geometry_stability,
+    silhouette_iou,
+)
 
 
 def make_shape(kind: str, color=(180, 80, 40, 255)):
@@ -29,3 +36,45 @@ def test_histogram_similarity_rewards_matching_foreground_color():
     b = make_shape("rect", (180, 80, 40, 255))
     c = make_shape("rect", (20, 180, 200, 255))
     assert histogram_similarity(a, b) > histogram_similarity(a, c)
+
+
+def _save_analysis_pair(root: Path, index: int, noisy: bool):
+    size = 96
+    rgba_n = np.zeros((size, size, 4), dtype=np.uint8)
+    rgba_d = np.zeros((size, size, 4), dtype=np.uint8)
+    sl = np.s_[16:80, 20:76]
+    rgba_n[sl][..., 3] = 255
+    rgba_d[sl][..., 3] = 255
+
+    if noisy:
+        yy, xx = np.indices((64, 56))
+        checker = ((xx + yy) % 2) * 255
+        rgba_n[sl][..., 0] = checker
+        rgba_n[sl][..., 1] = 255 - checker
+        rgba_n[sl][..., 2] = checker
+        rgba_d[sl][..., :3] = checker[..., None]
+    else:
+        rgba_n[sl][..., :3] = np.array([128, 128, 255], dtype=np.uint8)
+        grad = np.linspace(180, 120, 56, dtype=np.uint8)[None, :]
+        rgba_d[sl][..., :3] = np.repeat(grad, 64, axis=0)[..., None]
+
+    Image.fromarray(rgba_n, "RGBA").save(root / f"normal-{index:03d}.png")
+    Image.fromarray(rgba_d, "RGBA").save(root / f"depth-{index:03d}.png")
+
+
+def test_geometry_stability_prefers_coherent_depth_and_normals(tmp_path):
+    stable = tmp_path / "stable"
+    noisy = tmp_path / "noisy"
+    stable.mkdir()
+    noisy.mkdir()
+    for i in range(4):
+        _save_analysis_pair(stable, i, noisy=False)
+        _save_analysis_pair(noisy, i, noisy=True)
+
+    stable_result = render_geometry_stability(stable)
+    noisy_result = render_geometry_stability(noisy)
+
+    assert stable_result is not None
+    assert noisy_result is not None
+    assert stable_result[0] > 85
+    assert stable_result[0] > noisy_result[0] + 30
