@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 4,
   "policy": "3DH only vendors or executes sources that have a clear public license. Proprietary/leaked/private source is never imported.",
   "sources": {
     "triposg": {
@@ -9,7 +9,9 @@
       "license_files": [
         "LICENSE"
       ],
-      "role": "primary image-conditioned geometry candidate"
+      "role": "primary image-conditioned geometry candidate",
+      "model_repo": "VAST-AI/TripoSG",
+      "model_license": "MIT"
     },
     "triposf": {
       "repo": "https://github.com/VAST-AI-Research/TripoSF.git",
@@ -28,6 +30,17 @@
         "LICENSE"
       ],
       "role": "single/multi-view candidate, Gaussian+mesh, texture baking"
+    },
+    "triposplat": {
+      "repo": "https://github.com/VAST-AI-Research/TripoSplat.git",
+      "commit": "d8db9e018b413dd9c4a9fe22463781bf98e8e68d",
+      "license": "MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "model_repo": "VAST-AI/TripoSplat",
+      "model_license": "MIT",
+      "role": "licensed background removal for TripoSG preprocessing; future Gaussian 3D oracle"
     }
   },
   "quarantine": {
@@ -42,6 +55,10 @@
     "hunyuan3d21": {
       "repo": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git",
       "reason": "Custom community license excludes EU/UK/South Korea, adds commercial thresholds and restricts using outputs to improve other AI models; keep outside the default 3DH core."
+    },
+    "bria_rmbg_14": {
+      "repo": "https://huggingface.co/briaai/RMBG-1.4",
+      "reason": "TripoSG's upstream demo script downloads BRIA RMBG-1.4. Its model license is not the MIT TripoSG license and has non-commercial/commercial licensing conditions. 3DH must never invoke that demo preprocessing path; use pinned TripoSplat BiRefNet instead."
     }
   },
   "research_candidates": {
