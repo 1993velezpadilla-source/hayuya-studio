@@ -1,0 +1,90 @@
+{
+  "schema": 4,
+  "policy": "3DH only vendors or executes sources that have a clear public license. Proprietary/leaked/private source is never imported.",
+  "sources": {
+    "triposg": {
+      "repo": "https://github.com/VAST-AI-Research/TripoSG.git",
+      "commit": "fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c",
+      "license": "MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "role": "primary image-conditioned geometry candidate",
+      "model_repo": "VAST-AI/TripoSG",
+      "model_license": "MIT"
+    },
+    "triposf": {
+      "repo": "https://github.com/VAST-AI-Research/TripoSF.git",
+      "commit": "b97b749aa5726fb64ceec359a4ef8e61e79279c7",
+      "license": "MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "role": "1024-resolution geometry reconstruction/refinement"
+    },
+    "trellis": {
+      "repo": "https://github.com/microsoft/TRELLIS.git",
+      "commit": "442aa1e1afb9014e80681d3bf604e8d728a86ee7",
+      "license": "MIT-majority; verify submodule licenses",
+      "license_files": [
+        "LICENSE"
+      ],
+      "role": "single/multi-view candidate, Gaussian+mesh, texture baking"
+    },
+    "triposplat": {
+      "repo": "https://github.com/VAST-AI-Research/TripoSplat.git",
+      "commit": "d8db9e018b413dd9c4a9fe22463781bf98e8e68d",
+      "license": "MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "model_repo": "VAST-AI/TripoSplat",
+      "model_license": "MIT",
+      "role": "licensed background removal for TripoSG preprocessing; future Gaussian 3D oracle"
+    }
+  },
+  "quarantine": {
+    "trellis2": {
+      "repo": "https://github.com/microsoft/TRELLIS.2.git",
+      "reason": "README advertises MIT but a 2026 repository issue reports a missing LICENSE file; do not vendor until clarified. External experiments only."
+    },
+    "spar3d": {
+      "repo": "https://github.com/Stability-AI/stable-point-aware-3d.git",
+      "reason": "use only after explicit license review; not part of the clean MIT core"
+    },
+    "hunyuan3d21": {
+      "repo": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git",
+      "reason": "Custom community license excludes EU/UK/South Korea, adds commercial thresholds and restricts using outputs to improve other AI models; keep outside the default 3DH core."
+    },
+    "bria_rmbg_14": {
+      "repo": "https://huggingface.co/briaai/RMBG-1.4",
+      "reason": "TripoSG's upstream demo script downloads BRIA RMBG-1.4. Its model license is not the MIT TripoSG license and has non-commercial/commercial licensing conditions. 3DH must never invoke that demo preprocessing path; use pinned TripoSplat BiRefNet instead."
+    }
+  },
+  "research_candidates": {
+    "hi3dgen": {
+      "repo": "https://github.com/bytedance/Hi3DGen.git",
+      "commit": "2b12d057e82bdeb751edfe7fab82632f7df2c7ba",
+      "top_level_license": "MIT",
+      "role": "normal-bridged high-frequency geometry candidate",
+      "status": "blocked",
+      "reason": "Pinned Hi3DGen includes NiRNE submodule at 38bb09fbfc6808d1f422326a5356fb172b59c722; that NiRNE commit has no LICENSE file. Replace/audit the normal estimator before default enablement."
+    },
+    "step1x3d": {
+      "repo": "https://github.com/stepfun-ai/Step1X-3D.git",
+      "commit": "cb5ac944709c6c913109070c7b90c3447f57f3d4",
+      "top_level_license": "Apache-2.0",
+      "role": "high-fidelity geometry plus texture synthesis candidate",
+      "status": "experimental",
+      "reason": "Top-level project is Apache-2.0, but its texture stack reuses third-party components and the official tutorial reduces mesh faces. 3DH requires a transitive-license audit and a proxy-bake path that never decimates the master."
+    },
+    "partcrafter": {
+      "repo": "https://github.com/wgsxm/PartCrafter.git",
+      "commit": "3d773bf02fad51c7ab31a5615573fec93b287b30",
+      "top_level_license": "MIT",
+      "role": "structured multi-part object/scene hypothesis lane",
+      "status": "experimental",
+      "reason": "Useful for part-aware geometry, but its multi-part output needs a 3DH adapter and unified transform/material contract before entering the default candidate pool."
+    }
+  }
+}

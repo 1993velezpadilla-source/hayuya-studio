@@ -1,0 +1,68 @@
+name: 3DH GPU E2E Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_paths:
+        description: "Repo-relative source image paths, separated by spaces"
+        required: true
+        type: string
+      min_score:
+        description: "Minimum overall 3DH score"
+        required: false
+        default: "62"
+        type: string
+
+jobs:
+  aaa-e2e:
+    runs-on: [self-hosted, linux, x64, gpu, 3dh]
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install 3DH control plane
+        working-directory: 3dh
+        run: pip install -e .
+
+      - name: Verify pinned sources
+        working-directory: 3dh
+        run: python scripts/bootstrap_upstreams.py
+
+      - name: Install official model weights
+        working-directory: 3dh
+        run: python scripts/bootstrap_models.py
+
+      - name: Environment gate
+        working-directory: 3dh
+        run: 3dh-doctor
+
+      - name: AAA image-to-3D E2E
+        working-directory: 3dh
+        shell: bash
+        env:
+          IMAGE_PATHS: ${{ inputs.image_paths }}
+          MIN_SCORE: ${{ inputs.min_score }}
+        run: |
+          set -euo pipefail
+          read -r -a images <<< "$IMAGE_PATHS"
+          python scripts/e2e_gate.py             "${images[@]}"             --out 3dh-e2e-output             --min-score "$MIN_SCORE"
+
+      - name: Publish E2E report and assets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3dh-e2e-${{ github.run_id }}
+          path: |
+            3dh/3dh-e2e-output/3dh-e2e-report.json
+            3dh/3dh-e2e-output/3dh-manifest.json
+            3dh/3dh-e2e-output/3dh-diagnostics.json
+            3dh/3dh-e2e-output/3dh-report.html
+            3dh/3dh-e2e-output/3dh-selected-turntable.jpg
+            3dh/3dh-e2e-output/final/
+            3dh/3dh-e2e-output/work/renders/
+            3dh/3dh-e2e-output/work/oracle/
+          if-no-files-found: warn
