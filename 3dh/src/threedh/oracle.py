@@ -138,29 +138,37 @@ class TripoSplatOracle:
         num_gaussians: int = 131072,
         seed: int = 19,
     ) -> list[Path]:
-        images = request.images if max_views is None else request.images[:max_views]
+        images = list(
+            request.images if max_views is None else request.images[:max_views]
+        )
         out_dir = work_dir / "oracle" / "triposplat"
         out_dir.mkdir(parents=True, exist_ok=True)
-        outputs: list[Path] = []
+        outputs = [
+            out_dir / f"view-{index:02d}-s{seed}.ply"
+            for index in range(len(images))
+        ]
 
-        for index, image in enumerate(images):
-            out = out_dir / f"view-{index:02d}-s{seed}.ply"
-            if out.is_file():
-                outputs.append(out)
-                continue
+        missing = [
+            (index, image, outputs[index])
+            for index, image in enumerate(images)
+            if not outputs[index].is_file()
+        ]
+        if missing:
             cmd = [
                 python_for_backend("triposplat"),
                 str(self.runner),
                 "--repo",
                 str(self.root.resolve()),
-                "--image",
-                str(Path(image).resolve()),
-                "--output",
-                str(out.resolve()),
+                "--output-dir",
+                str(out_dir.resolve()),
                 "--seed",
                 str(seed),
                 "--num-gaussians",
                 str(num_gaussians),
+                "--indices",
+                *[str(index) for index, _, _ in missing],
+                "--images",
+                *[str(Path(image).resolve()) for _, image, _ in missing],
             ]
             proc = subprocess.run(
                 cmd,
@@ -169,13 +177,15 @@ class TripoSplatOracle:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 check=False,
-                timeout=90 * 60,
+                timeout=max(90 * 60, len(missing) * 45 * 60),
             )
-            if proc.returncode != 0 or not out.is_file():
+            absent = [str(path) for _, _, path in missing if not path.is_file()]
+            if proc.returncode != 0 or absent:
                 raise RuntimeError(
-                    "TripoSplat oracle generation failed\n" + proc.stdout[-5000:]
+                    "TripoSplat oracle batch generation failed\n"
+                    + proc.stdout[-7000:]
+                    + ("\nmissing=" + ",".join(absent) if absent else "")
                 )
-            outputs.append(out)
         return outputs
 
     def score(self, candidate: Candidate, oracle_paths: list[Path]) -> float | None:
