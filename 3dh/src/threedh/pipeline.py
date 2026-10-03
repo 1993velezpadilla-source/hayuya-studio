@@ -5,6 +5,7 @@ import shutil
 from dataclasses import asdict
 from pathlib import Path
 
+from threedh.appearance import BlenderAppearanceTransfer, has_surface_appearance
 from threedh.backends.base import GeometryBackend, RefinerBackend
 from threedh.backends.trellis import TrellisBackend
 from threedh.backends.triposf import TripoSFRefiner
@@ -15,7 +16,7 @@ from threedh.visual import VisualJudge, apply_visual_score
 
 
 class ThreeDHEngine:
-    """Candidate -> visual judge -> retry -> high-resolution refine -> re-judge."""
+    """Candidate -> judge -> refine -> preserve appearance -> re-judge -> master."""
 
     def __init__(
         self,
@@ -23,6 +24,7 @@ class ThreeDHEngine:
         generators: list[GeometryBackend] | None = None,
         refiner: RefinerBackend | None = None,
         visual_judge: VisualJudge | None = None,
+        appearance_transfer: BlenderAppearanceTransfer | None = None,
     ) -> None:
         self.vendor_root = Path(vendor_root)
         self.generators = generators or [
@@ -31,6 +33,7 @@ class ThreeDHEngine:
         ]
         self.refiner = refiner or TripoSFRefiner(self.vendor_root)
         self.visual_judge = visual_judge or VisualJudge()
+        self.appearance_transfer = appearance_transfer or BlenderAppearanceTransfer()
 
     def _available_generators(self, request: GenerationRequest) -> list[GeometryBackend]:
         expanded: list[GeometryBackend] = []
@@ -47,6 +50,20 @@ class ThreeDHEngine:
             elif backend.available():
                 expanded.append(backend)
         return expanded
+
+    def _judge(
+        self,
+        candidate: Candidate,
+        request: GenerationRequest,
+        work: Path,
+    ) -> Candidate:
+        candidate = evaluate(candidate, request.target_faces)
+        visual = (
+            self.visual_judge.score(candidate, request, work)
+            if self.visual_judge.available()
+            else None
+        )
+        return apply_visual_score(candidate, visual)
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
         request.validate()
@@ -73,14 +90,9 @@ class ThreeDHEngine:
         for backend in available:
             for seed in seeds:
                 try:
-                    candidate = backend.generate(request, seed, work)
-                    candidate = evaluate(candidate, request.target_faces)
-                    visual = (
-                        self.visual_judge.score(candidate, request, work)
-                        if self.visual_judge.available()
-                        else None
+                    candidates.append(
+                        self._judge(backend.generate(request, seed, work), request, work)
                     )
-                    candidates.append(apply_visual_score(candidate, visual))
                 except Exception as exc:
                     failures.append({"backend": backend.name, "seed": seed, "error": str(exc)})
 
@@ -95,6 +107,30 @@ class ThreeDHEngine:
                 try:
                     refined = self.refiner.refine(base, request, work)
                     refined = evaluate(refined, request.target_faces)
+
+                    parent_has_appearance = has_surface_appearance(base)
+                    if parent_has_appearance:
+                        if self.appearance_transfer.available():
+                            try:
+                                refined = self.appearance_transfer.transfer(
+                                    base, refined, request, work
+                                )
+                                refined = evaluate(refined, request.target_faces)
+                            except Exception as exc:
+                                failures.append(
+                                    {
+                                        "backend": "appearance-transfer",
+                                        "seed": base.seed,
+                                        "error": str(exc),
+                                    }
+                                )
+                        if not has_surface_appearance(refined):
+                            refined.metadata["selection_blocked_reason"] = "appearance_loss"
+                            refined.warnings.append(
+                                "refinement kept for inspection but blocked from final selection "
+                                "because the textured parent appearance was not preserved"
+                            )
+
                     visual = (
                         self.visual_judge.score(refined, request, work)
                         if self.visual_judge.available()
@@ -103,11 +139,16 @@ class ThreeDHEngine:
                     refined = apply_visual_score(refined, visual)
                     refined.metadata["parent_score"] = base.score
                     candidates.append(refined)
+
+                    if refined.metadata.get("selection_blocked_reason"):
+                        continue
                     if refined.score >= max(55.0, base.score - 6.0):
                         selected = refined
                         break
                 except Exception as exc:
-                    failures.append({"backend": self.refiner.name, "seed": base.seed, "error": str(exc)})
+                    failures.append(
+                        {"backend": self.refiner.name, "seed": base.seed, "error": str(exc)}
+                    )
 
         final_dir = out / "final"
         final_dir.mkdir(parents=True, exist_ok=True)
@@ -121,7 +162,10 @@ class ThreeDHEngine:
                 {
                     "engine": "3DH",
                     "version": "0.2.0",
-                    "policy": "generic input-adaptive pipeline; no photo-specific silhouette/body constants",
+                    "policy": (
+                        "generic input-adaptive pipeline; full-resolution master; "
+                        "no photo-specific silhouette/body constants"
+                    ),
                     "selected": self._candidate_dict(selected),
                     "candidates": [self._candidate_dict(c) for c in candidates],
                     "failures": failures,
