@@ -12,6 +12,7 @@ from threedh.backends.triposf import TripoSFRefiner
 from threedh.backends.triposg import TripoSGBackend
 from threedh.models import Candidate, GenerationRequest, GenerationResult
 from threedh.quality import evaluate
+from threedh.state import CandidateStore
 from threedh.visual import VisualJudge, apply_visual_score
 
 
@@ -27,13 +28,18 @@ class ThreeDHEngine:
         appearance_transfer: BlenderAppearanceTransfer | None = None,
     ) -> None:
         self.vendor_root = Path(vendor_root)
-        self.generators = generators or [
-            TrellisBackend(self.vendor_root),
-            TripoSGBackend(self.vendor_root),
-        ]
-        self.refiner = refiner or TripoSFRefiner(self.vendor_root)
-        self.visual_judge = visual_judge or VisualJudge()
-        self.appearance_transfer = appearance_transfer or BlenderAppearanceTransfer()
+        self.generators = (
+            generators
+            if generators is not None
+            else [TrellisBackend(self.vendor_root), TripoSGBackend(self.vendor_root)]
+        )
+        self.refiner = refiner if refiner is not None else TripoSFRefiner(self.vendor_root)
+        self.visual_judge = visual_judge if visual_judge is not None else VisualJudge()
+        self.appearance_transfer = (
+            appearance_transfer
+            if appearance_transfer is not None
+            else BlenderAppearanceTransfer()
+        )
 
     def _available_generators(self, request: GenerationRequest) -> list[GeometryBackend]:
         expanded: list[GeometryBackend] = []
@@ -65,11 +71,17 @@ class ThreeDHEngine:
         )
         return apply_visual_score(candidate, visual)
 
+    @staticmethod
+    def _mark_resumed(candidate: Candidate) -> Candidate:
+        candidate.metadata = {**candidate.metadata, "resumed_from_checkpoint": True}
+        return candidate
+
     def generate(self, request: GenerationRequest) -> GenerationResult:
         request.validate()
         out = request.output_dir.resolve()
         work = out / "work"
         work.mkdir(parents=True, exist_ok=True)
+        store = CandidateStore(work, request)
 
         candidates: list[Candidate] = []
         failures: list[dict[str, str | int]] = []
@@ -89,10 +101,19 @@ class ThreeDHEngine:
 
         for backend in available:
             for seed in seeds:
+                key = store.key("base", backend.name, seed)
+                cached = store.load(key) if request.resume else None
+                if cached is not None:
+                    candidates.append(self._mark_resumed(cached))
+                    continue
                 try:
-                    candidates.append(
-                        self._judge(backend.generate(request, seed, work), request, work)
+                    candidate = self._judge(
+                        backend.generate(request, seed, work),
+                        request,
+                        work,
                     )
+                    store.save(key, candidate)
+                    candidates.append(candidate)
                 except Exception as exc:
                     failures.append({"backend": backend.name, "seed": seed, "error": str(exc)})
 
@@ -104,9 +125,30 @@ class ThreeDHEngine:
 
         if request.enable_refine and self.refiner and self.refiner.available():
             for base in candidates[: min(3, len(candidates))]:
+                base_fp = store.mesh_fingerprint(base)[:20]
+                extra = f"{base.backend}|{base_fp}"
+                final_key = store.key("refined-final", self.refiner.name, base.seed, extra)
+                cached_final = store.load(final_key) if request.resume else None
+
+                if cached_final is not None:
+                    refined = self._mark_resumed(cached_final)
+                    candidates.append(refined)
+                    if not refined.metadata.get("selection_blocked_reason") and (
+                        refined.score >= max(55.0, base.score - 6.0)
+                    ):
+                        selected = refined
+                        break
+                    continue
+
                 try:
-                    refined = self.refiner.refine(base, request, work)
-                    refined = evaluate(refined, request.target_faces)
+                    raw_key = store.key("refined-raw", self.refiner.name, base.seed, extra)
+                    refined = store.load(raw_key) if request.resume else None
+                    if refined is None:
+                        refined = self.refiner.refine(base, request, work)
+                        refined = evaluate(refined, request.target_faces)
+                        store.save(raw_key, refined)
+                    else:
+                        refined = self._mark_resumed(refined)
 
                     parent_has_appearance = has_surface_appearance(base)
                     if parent_has_appearance:
@@ -138,6 +180,7 @@ class ThreeDHEngine:
                     )
                     refined = apply_visual_score(refined, visual)
                     refined.metadata["parent_score"] = base.score
+                    store.save(final_key, refined)
                     candidates.append(refined)
 
                     if refined.metadata.get("selection_blocked_reason"):
@@ -161,11 +204,12 @@ class ThreeDHEngine:
             json.dumps(
                 {
                     "engine": "3DH",
-                    "version": "0.2.0",
+                    "version": "0.3.0",
                     "policy": (
                         "generic input-adaptive pipeline; full-resolution master; "
-                        "no photo-specific silhouette/body constants"
+                        "content-addressed resume; no photo-specific silhouette/body constants"
                     ),
+                    "resume_enabled": request.resume,
                     "selected": self._candidate_dict(selected),
                     "candidates": [self._candidate_dict(c) for c in candidates],
                     "failures": failures,
