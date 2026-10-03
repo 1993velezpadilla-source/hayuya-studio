@@ -161,3 +161,60 @@ def multiview_consistency(
         "distance_mode": distance_mode,
     }
     return 100.0 * consistency, metrics
+
+
+def duplicate_source_groups(
+    source_pair_similarity: np.ndarray,
+    threshold: float = 0.94,
+) -> list[list[int]]:
+    """Cluster near-duplicate source observations without assuming capture order."""
+    sim = np.asarray(source_pair_similarity, dtype=np.float64)
+    if sim.ndim != 2 or sim.shape[0] != sim.shape[1]:
+        raise ValueError("source_pair_similarity must be square")
+    n = sim.shape[0]
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if float(sim[i, j]) >= threshold:
+                union(i, j)
+
+    grouped: dict[int, list[int]] = {}
+    for index in range(n):
+        grouped.setdefault(find(index), []).append(index)
+    return sorted(grouped.values(), key=lambda group: group[0])
+
+
+def assign_source_groups(
+    score_matrix: np.ndarray,
+    source_pair_similarity: np.ndarray,
+    duplicate_threshold: float = 0.94,
+) -> tuple[list[int], list[list[int]]]:
+    """Assign distinct camera views to distinct source groups; duplicates may share a view."""
+    scores = np.asarray(score_matrix, dtype=np.float64)
+    groups = duplicate_source_groups(source_pair_similarity, duplicate_threshold)
+    if not groups:
+        return [], []
+    grouped_scores = np.stack(
+        [scores[group].mean(axis=0) for group in groups],
+        axis=0,
+    )
+    group_views = maximum_weight_assignment(grouped_scores)
+    assignments = [-1] * scores.shape[0]
+    for group, view in zip(groups, group_views):
+        for source_index in group:
+            assignments[source_index] = int(view)
+    if any(index < 0 for index in assignments):
+        raise RuntimeError("grouped source assignment failed")
+    return assignments, groups
