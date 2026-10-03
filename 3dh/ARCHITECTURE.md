@@ -1,48 +1,75 @@
-# 3DH architecture v0.5
+# 3DH architecture v0.6
 
-`observations -> hypothesis fan-out -> static mesh/PBR QA -> 24-view RGB/depth/normal renders -> distinct multi-view source assignment -> Gaussian oracle -> rank -> 1024 refinement -> transform restore -> PBR rebake -> full re-judge -> AAA gate -> report/master`
+`observations -> source QA -> hypothesis fan-out -> static QA -> spherical render QA -> duplicate-aware source↔camera assignment -> spherical multi-view consistency -> Gaussian oracle -> cross-engine uncertainty -> refinement -> source-space restore -> PBR transfer -> full re-judge -> AAA gate -> report/master`
 
-## Multi-view assignment
+## 1. Source quality
 
-Older 3DH scoring allowed each source image to independently choose its best rendered view. That could let several different photographs all select the same front render.
+3DH records image quality separately from reconstruction quality. Resolution, foreground occupancy, crop/edge contact, sharpness and exposure clipping are stored in the manifest/report.
 
-v0.5 builds a complete source×render similarity matrix and solves a maximum-weight one-to-one assignment. With 24 rendered angles, each source gets a distinct candidate view.
+The engine does not pretend poor source evidence is a confident geometry signal.
 
-It then compares:
-- visual diversity between source photographs
-- angular diversity between their assigned turntable views
+## 2. Spherical render lattice
 
-Duplicate/similar sources are allowed to land near each other. Distinct source observations must spread around the turntable or multi-view consistency falls.
+Quality mode renders 48 views using three elevation rings (-30°, 0°, +30°) and 16 azimuths. Balanced renders 24 views across two elevation rings. Fast uses a single 12-view ring.
 
-## Render and 3D judges
+Each render writes explicit camera metadata to `views.json`.
 
-Each candidate receives:
-- 24 beauty renders
-- 24 normalized-depth renders
-- 24 surface-normal renders
-- source silhouette/appearance matching
-- multi-view angular consistency
-- TripoSplat Gaussian occupancy agreement
+## 3. Duplicate-aware source matching
 
-The Gaussian oracle remains advisory at 10% score weight.
+3DH builds complete source×render similarity and source×source similarity matrices.
 
-## Refinement and PBR
+Near-duplicate sources are clustered. A Hungarian maximum-weight assignment is solved over **unique observation groups**, allowing duplicate images to share a render while forcing genuinely distinct observations onto distinct cameras.
 
-TripoSF reconstruction is inverse-transformed to the original source coordinate space. Textured parents are rebaked to refined geometry with base color, tangent normal, roughness and metallic. Missing parent PBR channels block promotion.
+## 4. Spherical consistency
 
-## GPU efficiency
+Multi-view consistency uses great-circle distance between the assigned camera directions, not flat index distance.
 
-TripoSplat is loaded once for the entire oracle batch rather than once per image. Completed work remains content-addressed and resumable; the v0.5 judge invalidates older checkpoints.
+Visually distinct source observations should correspond to meaningful angular separation. Similar/duplicate sources are allowed to remain close.
 
-## Diagnostics
+## 5. Static + render + Gaussian judges
 
-Every completed job writes:
-- ranked candidate diagnostics
-- weakest source-image match and render angle
-- gate failures/warnings
-- mobile-friendly HTML report
-- 24-view selected-model contact sheet when renders exist
+Candidates are measured through independent signals:
 
-## Hard gate
+- mesh topology/material health;
+- source silhouette/foreground appearance;
+- rendered depth stability;
+- rendered normal stability;
+- spherical multi-view consistency;
+- TripoSplat Gaussian occupancy agreement.
 
-A multi-image Quality E2E requires healthy geometry, source visual agreement, depth/normal stability, Gaussian oracle execution, multi-view consistency, surface appearance, required PBR channels, and no selection block.
+The Gaussian oracle remains capped at 10% score influence.
+
+## 6. Cross-engine uncertainty
+
+TRELLIS and TripoSG candidates receive normalized voxel signatures. Agreement with another engine family is written as `cross_engine_consensus_score`.
+
+This score is **diagnostic only**. It does not vote the candidate up or down. Its purpose is to expose hidden-shape uncertainty when different engines disagree.
+
+## 7. Refinement / PBR contract
+
+TripoSF normalization is mirrored and inverted so refined geometry returns to source scale/origin.
+
+If a parent carries appearance, Blender rebakes base color, tangent normal, roughness and metallic onto refined geometry. Missing parent PBR channels create a selection block.
+
+## 8. State isolation
+
+The v0.6 content fingerprint includes exact input bytes and engine parameters. Camera-lattice render directories include their lattice specification and are cleaned before render, eliminating stale-view contamination between modes.
+
+## 9. Diagnostics
+
+The mobile HTML/JSON report includes:
+
+- source-image QA;
+- ranked candidate diagnostics;
+- weakest source match;
+- matched azimuth/elevation;
+- duplicate observation groups;
+- spherical multi-view score;
+- Gaussian oracle agreement;
+- cross-engine geometry disagreement;
+- selection/PBR failures;
+- spherical contact sheet.
+
+## 10. Hard gate
+
+A multi-image Quality E2E requires healthy geometry, visual agreement, depth/normal stability, actual Gaussian-oracle execution, more than one unique observation when multiple files were supplied, spherical multi-view consistency, preserved appearance, required PBR channels, and no selection block.
