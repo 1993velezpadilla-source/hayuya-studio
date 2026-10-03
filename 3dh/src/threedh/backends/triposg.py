@@ -28,10 +28,12 @@ class TripoSGBackend(GeometryBackend):
             str(request.images[0].resolve()),
             "--output-path",
             str(out.resolve()),
+            "--seed",
+            str(seed),
             "--faces",
             str(request.target_faces),
         ]
-        env = {"PYTHONHASHSEED": str(seed), "3DH_SEED": str(seed)}
+        env = {"PYTHONHASHSEED": str(seed)}
         log = run_checked(cmd, cwd=self.root, env=env)
         if not out.is_file():
             raise RuntimeError("TripoSG completed without producing the requested GLB")
