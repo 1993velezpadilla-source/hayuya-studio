@@ -16,6 +16,7 @@ class GenerationRequest:
     refine_resolution: int = 1024
     enable_refine: bool = True
     resume: bool = True
+    enable_gaussian_oracle: bool = True
 
     def validate(self) -> None:
         if not self.images:
