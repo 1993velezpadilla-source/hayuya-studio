@@ -5,7 +5,7 @@ import shutil
 from dataclasses import asdict
 from pathlib import Path
 
-from threedh.appearance import BlenderAppearanceTransfer, has_surface_appearance
+from threedh.appearance import (\n    BlenderAppearanceTransfer,\n    appearance_regression_reason,\n    has_surface_appearance,\n)
 from threedh.backends.base import GeometryBackend, RefinerBackend
 from threedh.backends.trellis import TrellisBackend
 from threedh.backends.triposf import TripoSFRefiner
@@ -166,11 +166,12 @@ class ThreeDHEngine:
                                         "error": str(exc),
                                     }
                                 )
-                        if not has_surface_appearance(refined):
-                            refined.metadata["selection_blocked_reason"] = "appearance_loss"
+                        regression = appearance_regression_reason(base, refined)
+                        if regression is not None:
+                            refined.metadata["selection_blocked_reason"] = regression
                             refined.warnings.append(
                                 "refinement kept for inspection but blocked from final selection "
-                                "because the textured parent appearance was not preserved"
+                                f"because parent appearance/PBR regressed: {regression}"
                             )
 
                     visual = (
