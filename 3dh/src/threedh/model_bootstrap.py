@@ -22,10 +22,7 @@ def install_triposg(vendor_root: Path) -> Path:
     _, snapshot_download = _require_hf()
     root = Path(vendor_root) / "TripoSG" / "pretrained_weights" / "TripoSG"
     root.mkdir(parents=True, exist_ok=True)
-    snapshot_download(
-        repo_id="VAST-AI/TripoSG",
-        local_dir=str(root),
-    )
+    snapshot_download(repo_id="VAST-AI/TripoSG", local_dir=str(root))
     return root
 
 
@@ -33,10 +30,7 @@ def install_triposplat(vendor_root: Path) -> Path:
     _, snapshot_download = _require_hf()
     root = Path(vendor_root) / "TripoSplat" / "ckpts"
     root.mkdir(parents=True, exist_ok=True)
-    snapshot_download(
-        repo_id="VAST-AI/TripoSplat",
-        local_dir=str(root),
-    )
+    snapshot_download(repo_id="VAST-AI/TripoSplat", local_dir=str(root))
     return root
 
 
@@ -60,7 +54,7 @@ def expected_paths(vendor_root: Path) -> dict[str, list[Path]]:
     root = Path(vendor_root)
     return {
         "triposg": [
-            root / "TripoSG" / "pretrained_weights" / "TripoSG",
+            root / "TripoSG" / "pretrained_weights" / "TripoSG" / "model_index.json",
         ],
         "triposplat": [
             root / "TripoSplat" / "ckpts" / "diffusion_models" / "triposplat_fp16.safetensors",
@@ -75,13 +69,25 @@ def expected_paths(vendor_root: Path) -> dict[str, list[Path]]:
     }
 
 
+def _path_valid(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    if path.suffix.lower() == ".json":
+        return path.stat().st_size > 16
+    return path.stat().st_size > 1024
+
+
 def status(vendor_root: Path) -> dict[str, dict]:
     report = {}
     for name, paths in expected_paths(vendor_root).items():
-        present = [path.is_file() if path.suffix else path.is_dir() for path in paths]
+        present = [_path_valid(path) for path in paths]
         report[name] = {
             "ok": all(present),
             "paths": [str(p) for p in paths],
             "present": present,
+            "sizes": [
+                path.stat().st_size if path.is_file() else 0
+                for path in paths
+            ],
         }
     return report
