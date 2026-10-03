@@ -1,23 +1,26 @@
 {
-  "schema": 1,
+  "schema": 2,
   "policy": "3DH only vendors or executes sources that have a clear public license. Proprietary/leaked/private source is never imported.",
   "sources": {
     "triposg": {
       "repo": "https://github.com/VAST-AI-Research/TripoSG.git",
       "commit": "fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c",
       "license": "MIT",
+      "license_files": ["LICENSE"],
       "role": "primary image-conditioned geometry candidate"
     },
     "triposf": {
       "repo": "https://github.com/VAST-AI-Research/TripoSF.git",
       "commit": "b97b749aa5726fb64ceec359a4ef8e61e79279c7",
       "license": "MIT",
+      "license_files": ["LICENSE"],
       "role": "1024-resolution geometry reconstruction/refinement"
     },
     "trellis": {
       "repo": "https://github.com/microsoft/TRELLIS.git",
       "commit": "442aa1e1afb9014e80681d3bf604e8d728a86ee7",
       "license": "MIT-majority; verify submodule licenses",
+      "license_files": ["LICENSE"],
       "role": "single/multi-view candidate, Gaussian+mesh, texture baking"
     }
   },
