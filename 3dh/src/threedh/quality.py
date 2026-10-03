@@ -5,6 +5,8 @@ from pathlib import Path
 
 from threedh.models import Candidate, MeshMetrics
 
+MASTER_DENSITY_REFERENCE_FACES = 350_000
+
 
 def inspect_mesh(path: Path) -> MeshMetrics:
     import numpy as np
@@ -64,8 +66,15 @@ def score_metrics(m: MeshMetrics, target_faces: int) -> float:
     if m.vertices <= 0 or m.faces <= 0:
         return 0.0
 
+    density_reference = (
+        target_faces if target_faces >= 1_000 else MASTER_DENSITY_REFERENCE_FACES
+    )
+
     score = 35.0
-    density = min(1.0, math.log10(max(m.faces, 10)) / math.log10(max(target_faces, 1000)))
+    density = min(
+        1.0,
+        math.log10(max(m.faces, 10)) / math.log10(density_reference),
+    )
     score += 25.0 * density
 
     if m.components <= 8:
