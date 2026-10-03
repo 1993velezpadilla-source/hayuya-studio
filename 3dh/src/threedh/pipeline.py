@@ -14,6 +14,7 @@ from threedh.backends.base import GeometryBackend, RefinerBackend
 from threedh.backends.trellis import TrellisBackend
 from threedh.backends.triposf import TripoSFRefiner
 from threedh.backends.triposg import TripoSGBackend
+from threedh.input_quality import inspect_sources
 from threedh.models import Candidate, GenerationRequest, GenerationResult
 from threedh.oracle import TripoSplatOracle, apply_oracle_score
 from threedh.quality import evaluate
@@ -130,6 +131,7 @@ class ThreeDHEngine:
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
         request.validate()
+        source_quality = inspect_sources(request.images)
         out = request.output_dir.resolve()
         work = out / "work"
         work.mkdir(parents=True, exist_ok=True)
@@ -167,6 +169,7 @@ class ThreeDHEngine:
                         work,
                         oracle_paths,
                     )
+                    candidate.metadata["source_quality"] = source_quality
                     store.save(key, candidate)
                     candidates.append(candidate)
                 except Exception as exc:
@@ -242,6 +245,7 @@ class ThreeDHEngine:
                         oracle_paths,
                     )
                     refined.metadata["parent_score"] = base.score
+                    refined.metadata["source_quality"] = source_quality
                     store.save(final_key, refined)
                     candidates.append(refined)
 
@@ -270,7 +274,7 @@ class ThreeDHEngine:
             json.dumps(
                 {
                     "engine": "3DH",
-                    "version": "0.5.0",
+                    "version": "0.6.0",
                     "policy": (
                         "generic input-adaptive pipeline; full-resolution master; "
                         "content-addressed resume; independent Gaussian oracle; "
@@ -283,12 +287,19 @@ class ThreeDHEngine:
                     "candidates": [self._candidate_dict(c) for c in candidates],
                     "failures": failures,
                     "inputs": [str(p) for p in request.images],
+                    "source_quality": source_quality,
                 },
                 indent=2,
             ),
             encoding="utf-8",
         )
-        write_diagnostic_report(out, selected, candidates, failures)
+        write_diagnostic_report(
+            out,
+            selected,
+            candidates,
+            failures,
+            source_quality=source_quality,
+        )
 
         return GenerationResult(
             final_mesh=final_mesh,
