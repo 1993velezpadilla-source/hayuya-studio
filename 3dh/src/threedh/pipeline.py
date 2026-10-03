@@ -32,6 +32,22 @@ class ThreeDHEngine:
         self.refiner = refiner or TripoSFRefiner(self.vendor_root)
         self.visual_judge = visual_judge or VisualJudge()
 
+    def _available_generators(self, request: GenerationRequest) -> list[GeometryBackend]:
+        expanded: list[GeometryBackend] = []
+        for backend in self.generators:
+            if (
+                isinstance(backend, TripoSGBackend)
+                and backend.image_index is None
+                and len(request.images) > 1
+            ):
+                for index in range(len(request.images)):
+                    lane = TripoSGBackend(self.vendor_root, image_index=index)
+                    if lane.available():
+                        expanded.append(lane)
+            elif backend.available():
+                expanded.append(backend)
+        return expanded
+
     def generate(self, request: GenerationRequest) -> GenerationResult:
         request.validate()
         out = request.output_dir.resolve()
@@ -40,7 +56,7 @@ class ThreeDHEngine:
 
         candidates: list[Candidate] = []
         failures: list[dict[str, str | int]] = []
-        available = [backend for backend in self.generators if backend.available()]
+        available = self._available_generators(request)
         if not available:
             raise RuntimeError(
                 f"No 3DH generators installed under {self.vendor_root}. "
