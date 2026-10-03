@@ -11,6 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from threedh.backends.process import python_for_backend
+from threedh.model_bootstrap import status as model_status
 from threedh.provenance import audit_all
 
 
@@ -27,8 +28,8 @@ def _command_version(command: str, args: list[str]) -> str | None:
             timeout=20,
             check=False,
         )
-        line = result.stdout.strip().splitlines()
-        return line[0][:300] if line else path
+        lines = result.stdout.strip().splitlines()
+        return lines[0][:300] if lines else path
     except Exception:
         return None
 
@@ -66,15 +67,19 @@ def _cuda_status() -> dict:
 
 def _backend_python_status(name: str) -> dict:
     executable = python_for_backend(name)
-    script = (
-        "import json,sys;"
-        "d={'python':sys.version.split()[0],'executable':sys.executable};"
-        "\ntry:\n import torch;"
-        "\n d.update(torch_installed=True,cuda=bool(torch.cuda.is_available()),"
-        "torch_cuda=torch.version.cuda);"
-        "\nexcept Exception as e:\n d.update(torch_installed=False,cuda=False,error=str(e));"
-        "\nprint(json.dumps(d))"
+    script = """import json, sys
+result = {"python": sys.version.split()[0], "executable": sys.executable}
+try:
+    import torch
+    result.update(
+        torch_installed=True,
+        cuda=bool(torch.cuda.is_available()),
+        torch_cuda=torch.version.cuda,
     )
+except Exception as exc:
+    result.update(torch_installed=False, cuda=False, error=str(exc))
+print(json.dumps(result))
+"""
     try:
         proc = subprocess.run(
             [executable, "-c", script],
@@ -101,97 +106,90 @@ def _backend_python_status(name: str) -> dict:
         }
 
 
-def _backend_import_probe(name: str, root: Path) -> dict:
+def _backend_import_probe(name: str, roots: dict[str, Path]) -> dict:
     executable = python_for_backend(name)
-    imports = {
-        "triposg": (
+    setup = ""
+    imports = ""
+
+    if name == "triposg":
+        setup = (
+            f"sys.path.insert(0, {str(roots['triposg'])!r});"
+            f"sys.path.insert(0, {str(roots['triposplat'])!r});"
+        )
+        imports = (
             "import torch,pymeshlab,diffusers,transformers,huggingface_hub;"
             "import triposg;"
-            "print('3DH_IMPORT_OK')"
-        ),
-        "trellis": (
+            "from model import BiRefNet;"
+        )
+    elif name == "trellis":
+        setup = f"sys.path.insert(0, {str(roots['trellis'])!r});"
+        imports = (
             "import torch;"
             "import trellis;"
             "from trellis.pipelines import TrellisImageTo3DPipeline;"
-            "print('3DH_IMPORT_OK')"
-        ),
-        "triposf": (
+        )
+    elif name == "triposf":
+        setup = f"sys.path.insert(0, {str(roots['triposf'])!r});"
+        imports = (
             "import torch,open3d,safetensors,omegaconf;"
             "import triposf;"
-            "print('3DH_IMPORT_OK')"
-        ),
-    }
-    script = (
-        "import sys;"
-        f"sys.path.insert(0,{str(root)!r});"
-        + imports[name]
-    )
+        )
+    elif name == "triposplat":
+        setup = f"sys.path.insert(0, {str(roots['triposplat'])!r});"
+        imports = (
+            "import torch,torchvision,numpy,safetensors;"
+            "from model import BiRefNet;"
+            "from triposplat import TripoSplatPipeline;"
+        )
+    else:
+        return {"imports_ok": False, "import_log_tail": "unknown backend"}
+
+    script = f"import sys;{setup}{imports}print('3DH_IMPORT_OK')"
     try:
         proc = subprocess.run(
             [executable, "-c", script],
-            cwd=str(root),
+            cwd=str(roots[name]),
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            timeout=90,
+            timeout=120,
             check=False,
         )
         return {
-            "imports_ok": proc.returncode == 0
-            and "3DH_IMPORT_OK" in proc.stdout,
-            "import_log_tail": proc.stdout[-1600:],
+            "imports_ok": (
+                proc.returncode == 0 and "3DH_IMPORT_OK" in proc.stdout
+            ),
+            "import_log_tail": proc.stdout[-2000:],
         }
     except Exception as exc:
-        return {
-            "imports_ok": False,
-            "import_log_tail": str(exc),
-        }
-
-
-def _triposf_weight_status(root: Path) -> dict:
-    config = root / "configs" / "TripoSFVAE_1024.yaml"
-    if not config.is_file():
-        return {
-            "weights_ok": False,
-            "weight_path": None,
-            "weight_reason": "1024 config missing",
-        }
-    weight_rel = None
-    for line in config.read_text(encoding="utf-8").splitlines():
-        if line.strip().startswith("weight:"):
-            weight_rel = line.split(":", 1)[1].strip()
-            break
-    if not weight_rel:
-        return {
-            "weights_ok": False,
-            "weight_path": None,
-            "weight_reason": "weight entry missing from 1024 config",
-        }
-    path = root / weight_rel
-    return {
-        "weights_ok": path.is_file(),
-        "weight_path": str(path),
-        "weight_reason": "ok" if path.is_file() else "checkpoint missing",
-    }
+        return {"imports_ok": False, "import_log_tail": str(exc)}
 
 
 def doctor(vendor_root: Path, lock_path: Path) -> tuple[dict, bool]:
+    vendor_root = Path(vendor_root)
     source_status = audit_all(lock_path, vendor_root)
+    weights = model_status(vendor_root)
     cuda = _cuda_status()
+
     roots = {
         "triposg": vendor_root / "TripoSG",
         "trellis": vendor_root / "TRELLIS",
         "triposf": vendor_root / "TripoSF",
+        "triposplat": vendor_root / "TripoSplat",
     }
+
     backend_envs = {}
-    for name, root in roots.items():
+    for name in ("triposg", "trellis", "triposf", "triposplat"):
         env = _backend_python_status(name)
-        env.update(_backend_import_probe(name, root))
-        if name == "triposf":
-            env.update(_triposf_weight_status(root))
-        else:
+        env.update(_backend_import_probe(name, roots))
+        if name in weights:
+            env["weights_ok"] = bool(weights[name]["ok"])
+            env["weight_paths"] = weights[name]["paths"]
+        elif name == "trellis":
             env["weights_ok"] = True
-            env["weight_reason"] = "downloaded/cached by upstream runtime"
+            env["weight_paths"] = [
+                "microsoft/TRELLIS-image-large (upstream cache/from_pretrained)"
+            ]
         backend_envs[name] = env
 
     report = {
@@ -199,11 +197,12 @@ def doctor(vendor_root: Path, lock_path: Path) -> tuple[dict, bool]:
         "git": _command_version("git", ["--version"]),
         "blender": _command_version("blender", ["--version"]),
         "cuda": cuda,
+        "model_weights": weights,
         "backend_envs": backend_envs,
-        "sources": [asdict(x) for x in source_status],
+        "sources": [asdict(item) for item in source_status],
     }
 
-    source_ok = all(x.ok for x in source_status)
+    source_ok = all(item.ok for item in source_status)
     tools_ok = report["git"] is not None and report["blender"] is not None
     env_ok = all(
         env.get("ok")
@@ -216,6 +215,7 @@ def doctor(vendor_root: Path, lock_path: Path) -> tuple[dict, bool]:
     gpu_ok = bool(cuda["torch_cuda_available"]) or any(
         env.get("cuda") for env in backend_envs.values()
     )
+
     ready = source_ok and tools_ok and gpu_ok and env_ok
     report["ready_for_gpu_e2e"] = ready
     return report, ready
