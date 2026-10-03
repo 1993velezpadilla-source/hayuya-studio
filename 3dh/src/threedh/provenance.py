@@ -94,7 +94,12 @@ def audit_source(name: str, spec: dict, vendor_root: Path, dirname: str) -> Sour
 
 def audit_all(lock_path: Path, vendor_root: Path) -> list[SourceStatus]:
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
-    names = {"triposg": "TripoSG", "triposf": "TripoSF", "trellis": "TRELLIS"}
+    names = {
+        "triposg": "TripoSG",
+        "triposf": "TripoSF",
+        "trellis": "TRELLIS",
+        "triposplat": "TripoSplat",
+    }
     return [
         audit_source(name, spec, vendor_root, names[name])
         for name, spec in lock["sources"].items()
