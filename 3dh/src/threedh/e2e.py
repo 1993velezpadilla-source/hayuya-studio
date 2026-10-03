@@ -13,6 +13,7 @@ def evaluate_aaa_gate(
     min_visual_score: float = 45.0,
     min_geometry_score: float = 55.0,
     require_texture: bool = True,
+    require_gaussian_oracle: bool = True,
     required_pbr_channels: tuple[str, ...] = (
         "base_color",
         "normal",
@@ -57,6 +58,10 @@ def evaluate_aaa_gate(
             f"below {min_geometry_score:.3f}"
         )
 
+    oracle = metadata.get("gaussian_oracle_score")
+    if require_gaussian_oracle and oracle is None:
+        reasons.append("Gaussian 3D oracle score missing")
+
     if require_texture and not has_surface_appearance(candidate):
         reasons.append("final asset has no preserved surface appearance")
 
@@ -71,6 +76,7 @@ def evaluate_aaa_gate(
         "score": candidate.score,
         "visual_score": visual,
         "render_geometry_score": geometry,
+        "gaussian_oracle_score": oracle,
         "metrics": asdict(metrics),
         "backend": candidate.backend,
         "seed": candidate.seed,
