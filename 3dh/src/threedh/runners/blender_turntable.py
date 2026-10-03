@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 from pathlib import Path
@@ -15,7 +16,8 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--mesh", required=True)
     p.add_argument("--out", required=True)
-    p.add_argument("--views", type=int, default=24)
+    p.add_argument("--azimuth-views", type=int, default=16)
+    p.add_argument("--elevations", default="-25,5,30")
     p.add_argument("--size", type=int, default=384)
     p.add_argument("--analysis-passes", action="store_true")
     return p.parse_args(argv)
@@ -51,19 +53,6 @@ def world_bounds(objects):
 def point_camera(camera, target: Vector):
     direction = target - camera.location
     camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
-
-
-def _emission_output(material, color_socket):
-    material.use_nodes = True
-    nodes = material.node_tree.nodes
-    links = material.node_tree.links
-    for node in list(nodes):
-        nodes.remove(node)
-    output = nodes.new("ShaderNodeOutputMaterial")
-    emission = nodes.new("ShaderNodeEmission")
-    links.new(color_socket(nodes, links), emission.inputs["Color"])
-    links.new(emission.outputs["Emission"], output.inputs["Surface"])
-    return material
 
 
 def make_normal_material():
@@ -128,6 +117,12 @@ def render(scene, path: Path, override=None):
 
 def main():
     args = parse_args()
+    elevations = [float(v) for v in args.elevations.split(",") if v.strip()]
+    if not elevations:
+        raise ValueError("at least one elevation is required")
+    if args.azimuth_views < 4:
+        raise ValueError("azimuth-views must be >= 4")
+
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     import_mesh(Path(args.mesh))
@@ -185,7 +180,6 @@ def main():
     fill.location = center + Vector((-radius * 2.2, radius * 1.8, radius * 1.4))
 
     distance = radius * 3.4
-    z = center.z + radius * 0.14
     normal_material = make_normal_material() if args.analysis_passes else None
     depth_material = (
         make_depth_material(
@@ -196,21 +190,58 @@ def main():
         else None
     )
 
-    for i in range(args.views):
-        angle = 2.0 * math.pi * i / args.views
-        camera.location = Vector(
-            (center.x + math.cos(angle) * distance, center.y + math.sin(angle) * distance, z)
-        )
-        point_camera(camera, center)
+    view_meta = []
+    index = 0
+    for elevation_deg in elevations:
+        el = math.radians(elevation_deg)
+        horizontal = math.cos(el) * distance
+        z_offset = math.sin(el) * distance
+        for az_index in range(args.azimuth_views):
+            azimuth_deg = 360.0 * az_index / args.azimuth_views
+            az = math.radians(azimuth_deg)
+            camera.location = Vector(
+                (
+                    center.x + math.cos(az) * horizontal,
+                    center.y + math.sin(az) * horizontal,
+                    center.z + z_offset,
+                )
+            )
+            point_camera(camera, center)
 
-        render(scene, out / f"view-{i:03d}.png", override=None)
-        if args.analysis_passes:
-            render(scene, out / f"normal-{i:03d}.png", override=normal_material)
-            render(scene, out / f"depth-{i:03d}.png", override=depth_material)
+            render(scene, out / f"view-{index:03d}.png", override=None)
+            if args.analysis_passes:
+                render(scene, out / f"normal-{index:03d}.png", override=normal_material)
+                render(scene, out / f"depth-{index:03d}.png", override=depth_material)
+
+            direction = camera.location - center
+            direction.normalize()
+            view_meta.append(
+                {
+                    "index": index,
+                    "azimuth_deg": round(azimuth_deg, 6),
+                    "elevation_deg": round(elevation_deg, 6),
+                    "direction": [round(float(v), 8) for v in direction],
+                }
+            )
+            index += 1
 
     scene.view_layers[0].material_override = None
+    (out / "views.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "azimuth_views": args.azimuth_views,
+                "elevations_deg": elevations,
+                "total_views": len(view_meta),
+                "views": view_meta,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     print(
-        f"3DH_RENDER_OK views={args.views} analysis={int(args.analysis_passes)} out={out}"
+        f"3DH_RENDER_OK views={len(view_meta)} azimuth={args.azimuth_views} "
+        f"elevations={elevations} analysis={int(args.analysis_passes)} out={out}"
     )
 
 
