@@ -39,7 +39,10 @@ class MeshMetrics:
     degenerate_ratio: float = 1.0
     watertight: bool = False
     has_uv: bool = False
+    has_vertex_colors: bool = False
     material_count: int = 0
+    texture_count: int = 0
+    pbr_channels: list[str] = field(default_factory=list)
     extent_ratio: float = 0.0
     file_size_bytes: int = 0
 
