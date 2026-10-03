@@ -34,6 +34,39 @@ def _command_version(command: str, args: list[str]) -> str | None:
         return None
 
 
+def _blender_python_status() -> dict:
+    blender = shutil.which("blender")
+    if not blender:
+        return {"ok": False, "error": "blender not found"}
+    expr = (
+        "import bpy,numpy;"
+        "print('3DH_BLENDER_PY_OK', bpy.app.version_string, numpy.__version__)"
+    )
+    try:
+        proc = subprocess.run(
+            [
+                blender,
+                "--background",
+                "--factory-startup",
+                "--python-exit-code",
+                "1",
+                "--python-expr",
+                expr,
+            ],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=45,
+            check=False,
+        )
+        return {
+            "ok": proc.returncode == 0 and "3DH_BLENDER_PY_OK" in proc.stdout,
+            "log_tail": proc.stdout[-1800:],
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def _cuda_status() -> dict:
     status = {
         "nvidia_smi": _command_version(
@@ -192,10 +225,12 @@ def doctor(vendor_root: Path, lock_path: Path) -> tuple[dict, bool]:
             ]
         backend_envs[name] = env
 
+    blender_python = _blender_python_status()
     report = {
         "python": sys.version.split()[0],
         "git": _command_version("git", ["--version"]),
         "blender": _command_version("blender", ["--version"]),
+        "blender_python": blender_python,
         "cuda": cuda,
         "model_weights": weights,
         "backend_envs": backend_envs,
@@ -203,7 +238,11 @@ def doctor(vendor_root: Path, lock_path: Path) -> tuple[dict, bool]:
     }
 
     source_ok = all(item.ok for item in source_status)
-    tools_ok = report["git"] is not None and report["blender"] is not None
+    tools_ok = (
+        report["git"] is not None
+        and report["blender"] is not None
+        and bool(blender_python.get("ok"))
+    )
     env_ok = all(
         env.get("ok")
         and env.get("torch_installed")
@@ -238,7 +277,10 @@ def main() -> int:
     else:
         print(f"3DH_DOCTOR ready_for_gpu_e2e={int(ready)}")
         print(f"python={report['python']} git={report['git'] or 'MISSING'}")
-        print(f"blender={report['blender'] or 'MISSING'}")
+        print(
+            f"blender={report['blender'] or 'MISSING'} "
+            f"python_stack={int(bool(report['blender_python'].get('ok')))}"
+        )
         cuda = report["cuda"]
         print(
             "core_cuda="
