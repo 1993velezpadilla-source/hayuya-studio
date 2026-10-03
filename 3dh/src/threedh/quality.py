@@ -90,7 +90,16 @@ def inspect_mesh(path: Path) -> MeshMetrics:
     mesh = trimesh.util.concatenate(meshes)
     faces = len(mesh.faces)
     vertices = len(mesh.vertices)
-    components = len(mesh.split(only_watertight=False)) if faces else 0
+    if faces:
+        try:
+            components = len(mesh.split(only_watertight=False))
+        except Exception:
+            # Component count is a soft quality feature. Never make the
+            # entire asset inspection fail because an optional graph engine
+            # is unavailable; scene geometry count is a conservative fallback.
+            components = max(1, len(meshes))
+    else:
+        components = 0
     try:
         degenerate = ~mesh.nondegenerate_faces()
         degenerate_ratio = (
