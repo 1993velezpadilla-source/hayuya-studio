@@ -1,17 +1,25 @@
-# 3DH architecture v0
+# 3DH architecture v0.2
 
-`input views -> candidate fan-out -> generic geometry QA -> rank -> SparseFlex refine -> re-QA -> master export`
+`input views -> candidate fan-out -> geometry QA -> 24-view render QA -> rank -> SparseFlex refine -> re-render/re-QA -> master export`
 
 ## Candidate fan-out
 
 `TRELLIS` consumes one or multiple views. `TripoSG` provides an independent image-conditioned geometry prior. Quality mode evaluates multiple seeds from both instead of trusting the first stochastic sample.
 
-## Judge / Fix loop
+## Geometry judge
 
-The v0 judge measures model-agnostic geometry properties: valid vertices/faces, degenerate ratio, component count as a soft feature, near-flat bounding boxes, UV presence, watertightness and artifact size. Nothing in this scorer contains human proportions or a particular reference silhouette.
+The mesh judge measures model-agnostic properties: valid vertices/faces, degenerate ratio, component count as a soft feature, near-flat bounding boxes, UV presence, watertightness and artifact size. Nothing in this scorer contains human proportions or a particular reference silhouette.
 
-The loop ranks all base candidates, then attempts TripoSF on up to the top three. A refined asset is accepted only if it clears an absolute floor and does not collapse relative to its parent score. Otherwise 3DH automatically tries the next base candidate.
+## Visual judge
 
-## Next judge layer
+When Blender is available, 3DH renders 24 transparent turntable views around every candidate. Each supplied source image independently picks the rendered view that matches it best. The v0.2 visual score combines normalized silhouette IoU and foreground color-distribution similarity. Translation, crop and scale are normalized before silhouette comparison.
 
-Rendered-view comparison is additive: render canonical views from each candidate; match provided source images to the nearest candidate view; score silhouette IoU + learned image features + normal/depth consistency. It can plug into the same candidate score without hard-coding a particular source photo.
+This avoids a major class of brittle hacks: the engine does not need to be told which image is "front", "side", or "back", and it does not assume the subject is a person.
+
+## Fix loop
+
+The engine ranks all base candidates using mesh health plus visual fidelity. It then attempts TripoSF on up to the top three. A refined asset is rendered and judged again. It is accepted only if it clears an absolute floor and does not collapse relative to its parent score; otherwise 3DH automatically tries the next base candidate.
+
+## Next judge layers
+
+The contracts are ready for learned image features, normal/depth consistency, region-aware repair, PBR rebaking, retopology/LOD and rigging without changing the generator/refiner interface.
