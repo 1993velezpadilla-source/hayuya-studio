@@ -27,6 +27,7 @@ def good_candidate():
         metadata={
             "visual_score": 76.0,
             "render_geometry_score": 88.0,
+            "gaussian_oracle_score": 71.0,
         },
     )
 
@@ -51,3 +52,11 @@ def test_aaa_gate_rejects_missing_visual_judge():
     report = evaluate_aaa_gate(candidate)
     assert not report["passed"]
     assert "visual judge score missing" in report["reasons"]
+
+
+def test_aaa_gate_rejects_missing_gaussian_oracle():
+    candidate = good_candidate()
+    candidate.metadata.pop("gaussian_oracle_score")
+    report = evaluate_aaa_gate(candidate)
+    assert not report["passed"]
+    assert "Gaussian 3D oracle score missing" in report["reasons"]
