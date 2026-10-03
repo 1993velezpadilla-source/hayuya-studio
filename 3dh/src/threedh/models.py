@@ -12,7 +12,7 @@ class GenerationRequest:
     mode: str = "quality"
     seeds: tuple[int, ...] = (0, 13, 37)
     target_faces: int = -1
-    texture_size: int = 2048
+    texture_size: int = 4096
     refine_resolution: int = 1024
     enable_refine: bool = True
     resume: bool = True
