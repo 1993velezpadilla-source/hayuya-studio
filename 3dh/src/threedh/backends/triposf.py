@@ -87,7 +87,7 @@ class TripoSFRefiner(RefinerBackend):
                 raise RuntimeError("TripoSF completed without a reconstruction mesh")
             reconstructed = matches[-1]
 
-        final = work_dir / f"{stem}-sf{request.refine_resolution}-source-space.obj"
+        final = work_dir / f"{stem}-sf{request.refine_resolution}-source-space.glb"
         _restore_source_space(reconstructed, final, center, scale)
 
         return Candidate(
@@ -101,7 +101,7 @@ class TripoSFRefiner(RefinerBackend):
                 "triposf_resolution": request.refine_resolution,
                 "triposf_source_center": center,
                 "triposf_source_scale": scale,
-                "triposf_transform_restored": True,
+                "triposf_transform_restored": True,\n                "triposf_output_format": "glb",
                 "appearance_parent": str(candidate.mesh_path),
                 "log_tail_refine": log[-2000:],
             },
