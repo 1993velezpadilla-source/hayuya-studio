@@ -28,6 +28,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--refine-resolution", type=int, choices=[256, 512, 1024], default=1024)
     p.add_argument("--no-refine", action="store_true")
     p.add_argument(
+        "--no-gaussian-oracle",
+        action="store_true",
+        help="disable the TripoSplat 3D oracle judge for this job",
+    )
+    p.add_argument(
         "--no-resume",
         action="store_true",
         help="ignore valid 3DH candidate checkpoints and regenerate every stage",
@@ -46,6 +51,7 @@ def main() -> int:
         refine_resolution=args.refine_resolution,
         enable_refine=not args.no_refine,
         resume=not args.no_resume,
+        enable_gaussian_oracle=not args.no_gaussian_oracle,
     )
     result = ThreeDHEngine(args.vendor_root).generate(req)
     print(f"3DH_OK {result.final_mesh}")
