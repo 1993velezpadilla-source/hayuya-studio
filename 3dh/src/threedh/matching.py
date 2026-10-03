@@ -16,7 +16,6 @@ def maximum_weight_assignment(scores: np.ndarray) -> list[int]:
     if rows > cols:
         raise ValueError("need at least as many rendered views as source images")
 
-    # Hungarian algorithm for rectangular minimization (rows <= cols).
     max_score = float(np.max(scores)) if scores.size else 0.0
     cost = max_score - scores
     u = np.zeros(rows + 1, dtype=np.float64)
@@ -77,12 +76,38 @@ def circular_view_distance(a: int, b: int, views: int) -> float:
     return float(wrapped / max(views / 2.0, 1.0))
 
 
+def camera_direction(azimuth_deg: float, elevation_deg: float) -> np.ndarray:
+    az = math.radians(float(azimuth_deg))
+    el = math.radians(float(elevation_deg))
+    direction = np.array(
+        [
+            math.cos(el) * math.cos(az),
+            math.cos(el) * math.sin(az),
+            math.sin(el),
+        ],
+        dtype=np.float64,
+    )
+    norm = float(np.linalg.norm(direction))
+    if norm <= 1e-12:
+        raise ValueError("invalid camera direction")
+    return direction / norm
+
+
+def spherical_camera_distance(a: dict, b: dict) -> float:
+    """Normalized great-circle distance between camera directions: 0=same, 1=opposite."""
+    va = camera_direction(a["azimuth_deg"], a["elevation_deg"])
+    vb = camera_direction(b["azimuth_deg"], b["elevation_deg"])
+    dot = float(np.clip(np.dot(va, vb), -1.0, 1.0))
+    return float(math.acos(dot) / math.pi)
+
+
 def multiview_consistency(
     source_pair_similarity: np.ndarray,
     assigned_views: list[int],
     total_views: int,
+    view_metadata: list[dict] | None = None,
 ) -> tuple[float, dict]:
-    """Check that visually different source images map to meaningfully different angles."""
+    """Check that visually different source images map to meaningfully different cameras."""
     source_pair_similarity = np.asarray(source_pair_similarity, dtype=np.float64)
     n = len(assigned_views)
     if n <= 1:
@@ -91,9 +116,21 @@ def multiview_consistency(
             "assigned_angular_diversity": 0.0,
             "consistency": 1.0,
             "pairs": 0,
+            "distance_mode": "spherical" if view_metadata else "circular",
         }
     if source_pair_similarity.shape != (n, n):
         raise ValueError("source_pair_similarity must be NxN")
+
+    if view_metadata is not None:
+        if len(view_metadata) < total_views:
+            raise ValueError("view_metadata must describe every rendered view")
+        view_distance = lambda a, b: spherical_camera_distance(
+            view_metadata[int(a)], view_metadata[int(b)]
+        )
+        distance_mode = "spherical"
+    else:
+        view_distance = lambda a, b: circular_view_distance(a, b, total_views)
+        distance_mode = "circular"
 
     source_diversities = []
     angular_distances = []
@@ -103,20 +140,13 @@ def multiview_consistency(
             source_diversity = float(
                 np.clip(1.0 - source_pair_similarity[i, j], 0.0, 1.0)
             )
-            angular = circular_view_distance(
-                assigned_views[i], assigned_views[j], total_views
-            )
+            angular = float(view_distance(assigned_views[i], assigned_views[j]))
             source_diversities.append(source_diversity)
             angular_distances.append(angular)
 
-            # Similar source images are allowed to land on nearby views.
-            # Distinct sources are expected to spread around the turntable.
             if source_diversity < 0.12:
                 weighted_alignment.append(1.0)
             else:
-                # Source appearance diversity is not a calibrated camera angle.
-                # Three strongly different observations can legitimately be ~120°
-                # apart, so map source diversity to a softer angular expectation.
                 expected = max(0.16, 0.70 * source_diversity)
                 weighted_alignment.append(
                     float(np.clip(angular / expected, 0.0, 1.0))
@@ -128,5 +158,6 @@ def multiview_consistency(
         "assigned_angular_diversity": round(float(np.mean(angular_distances)), 5),
         "consistency": round(consistency, 5),
         "pairs": len(weighted_alignment),
+        "distance_mode": distance_mode,
     }
     return 100.0 * consistency, metrics
