@@ -1,6 +1,10 @@
 import numpy as np
 
-from threedh.matching import maximum_weight_assignment, multiview_consistency
+from threedh.matching import (
+    maximum_weight_assignment,
+    multiview_consistency,
+    spherical_camera_distance,
+)
 
 
 def test_assignment_prevents_all_sources_reusing_same_render():
@@ -40,3 +44,39 @@ def test_multiview_consistency_allows_duplicate_source_photos_near_same_angle():
     score, metrics = multiview_consistency(source_similarity, [4, 5], 24)
     assert score == 100.0
     assert metrics["source_diversity"] < 0.12
+
+
+def test_spherical_camera_distance_sees_elevation_difference():
+    a = {"azimuth_deg": 0.0, "elevation_deg": -30.0}
+    b = {"azimuth_deg": 0.0, "elevation_deg": 30.0}
+    c = {"azimuth_deg": 180.0, "elevation_deg": 30.0}
+    assert 0.30 < spherical_camera_distance(a, b) < 0.35
+    assert spherical_camera_distance(a, c) > 0.65
+
+
+def test_multiview_consistency_uses_spherical_camera_metadata():
+    source_similarity = np.array(
+        [
+            [1.0, 0.20],
+            [0.20, 1.0],
+        ]
+    )
+    views = [
+        {"azimuth_deg": 0.0, "elevation_deg": -30.0},
+        {"azimuth_deg": 0.0, "elevation_deg": 30.0},
+        {"azimuth_deg": 180.0, "elevation_deg": 30.0},
+    ]
+    spread, metrics = multiview_consistency(
+        source_similarity,
+        [0, 2],
+        3,
+        view_metadata=views,
+    )
+    collapsed, _ = multiview_consistency(
+        source_similarity,
+        [0, 1],
+        3,
+        view_metadata=views,
+    )
+    assert metrics["distance_mode"] == "spherical"
+    assert spread > collapsed
