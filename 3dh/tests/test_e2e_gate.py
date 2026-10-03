@@ -60,3 +60,23 @@ def test_aaa_gate_rejects_missing_gaussian_oracle():
     report = evaluate_aaa_gate(candidate)
     assert not report["passed"]
     assert "Gaussian 3D oracle score missing" in report["reasons"]
+
+
+def test_aaa_gate_rejects_collapsed_multiview_assignment():
+    candidate = good_candidate()
+    candidate.metadata["visual_source_count"] = 3
+    candidate.metadata["multiview_consistency_score"] = 22.0
+    report = evaluate_aaa_gate(candidate)
+    assert not report["passed"]
+    assert any(
+        "multi-view consistency" in reason
+        for reason in report["reasons"]
+    )
+
+
+def test_aaa_gate_accepts_strong_multiview_assignment():
+    candidate = good_candidate()
+    candidate.metadata["visual_source_count"] = 3
+    candidate.metadata["multiview_consistency_score"] = 88.0
+    report = evaluate_aaa_gate(candidate)
+    assert report["passed"]
