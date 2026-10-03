@@ -1,90 +1,67 @@
-# 3DH architecture v0.3
+# 3DH architecture v0.4
 
-`input observations -> hypothesis fan-out -> mesh/PBR QA -> 24-view beauty+depth+normal QA -> rank -> 1024 refine -> transform restore -> PBR transfer -> re-QA -> AAA gate -> master`
+`observations -> mesh hypothesis fan-out -> RGB/depth/normal judge -> independent Gaussian 3D oracle -> rank -> 1024 refinement -> source-space restore -> PBR transfer -> complete re-judge -> AAA gate -> master`
 
-## 1. Hypothesis fan-out
+## Mesh hypotheses
 
-TRELLIS receives the complete image set jointly. TripoSG receives each supplied image as an independent lane and explores deterministic seeds. A source image is never assumed to be front, side or back.
+TRELLIS consumes all images jointly. TripoSG produces independent hypotheses per input view and seed. Inputs are unordered observations, not prescribed camera labels.
 
-## 2. Mesh + material judge
+3DH does **not** invoke TripoSG's upstream BRIA demo preprocessing. Its clean runner supplies a valid alpha matte generated with the pinned TripoSplat BiRefNet implementation/weights before entering TripoSG's crop/composite path.
 
-The static judge measures model-agnostic properties: vertices/faces, severe degeneracy, components, near-flat bounds, UVs, vertex colors, material/texture counts, PBR texture channels, watertightness and artifact size.
+## Static judge
 
-No human-body dimensions or source-photo-specific constants exist in this layer.
+Measures model-agnostic mesh/material health: vertex/face validity, degeneracy, components, near-flat bounds, UVs, vertex color, material/texture counts, PBR channels, watertightness and artifact size.
 
-## 3. Render judge
+## Render judge
 
-For every candidate, Blender renders a 24-angle turntable plus analysis passes:
+Every candidate gets a 24-angle Blender turntable:
 
 - beauty RGBA
 - normalized depth
 - encoded surface normals
 
-Each source image independently selects its nearest beauty view. Source matching combines normalized silhouette IoU and foreground appearance similarity.
+Each source independently selects its nearest beauty view. Source matching uses normalized silhouette IoU plus foreground appearance. Depth/normal analysis detects severe discontinuity and disappearing-view failures.
 
-Depth/normal passes are evaluated independently for severe adjacent discontinuities and disappearing-view coverage. This is deliberately a conservative stability signal; it is not used to smooth away legitimate fine detail.
+## Gaussian oracle
 
-## 4. Score fusion
+TripoSplat independently converts source observations to learned 3D Gaussian clouds. 3DH normalizes candidate surface samples and Gaussian centers into robust unit space, builds low-resolution dilated occupancy signatures, and computes per-view volumetric IoU.
 
-When all render signals exist:
+Oracle fusion is conservative:
 
-- 50% static mesh/material score
-- 36% source-image visual score
-- 14% rendered depth/normal stability
+`final_after_oracle = 0.90 * existing_score + 0.10 * oracle_score`
 
-If a signal is unavailable, weighting falls back without inventing a score.
+It is another learned opinion—not truth. It cannot independently rescue a candidate rejected by PBR/selection gates.
 
-## 5. Refinement contract
+Quality mode can use all source oracle lanes; balanced uses one; fast skips it.
 
-TripoSF normalizes input meshes internally. 3DH mirrors that transform and inverts it after reconstruction so the refined mesh returns to the parent scale and origin. The restored asset stays GLB.
+## Refinement + appearance
 
-Only top-ranked bases are refined. A refinement must clear both an absolute score floor and a relative parent-quality floor.
+Top candidates pass through TripoSF. Because TripoSF normalizes inputs internally, 3DH records and inverses that transform so reconstruction returns to source scale/origin.
 
-## 6. PBR preservation
-
-If a parent carries surface appearance, 3DH transfers appearance to the refined topology in Blender using selected-to-active baking:
+If the parent has appearance, Blender selected-to-active baking transfers:
 
 - base color
-- tangent-space normal
+- tangent normal
 - roughness
 - metallic
 
-After export, the refined GLB is inspected again. Missing parent texture/PBR channels produce `selection_blocked_reason`; the refinement remains available for inspection but cannot become the master.
+The refined GLB is fully inspected and rendered again. Lost PBR channels create a selection block.
 
-## 7. Crash-safe state
+## State
 
-Each completed candidate is stored with a content-addressed key derived from:
+v0.4 content fingerprints include exact input bytes, face policy, texture size, refine resolution, oracle enablement and pipeline version. Stale candidates cannot silently survive a judge change.
 
-- exact input-image bytes
-- master face policy
-- texture size
-- refinement resolution
-- backend
-- seed
-- pipeline state version
+## Runtime + model bootstrap
 
-Changing an input or material pipeline version invalidates stale checkpoints automatically.
-
-## 8. Runtime isolation
-
-The control plane can invoke different Python interpreters per backend:
+Backends may run in separate Python/CUDA environments:
 
 - `3DH_PYTHON_TRIPOSG`
 - `3DH_PYTHON_TRELLIS`
 - `3DH_PYTHON_TRIPOSF`
+- `3DH_PYTHON_TRIPOSPLAT`
 
-This prevents CUDA/native dependency conflicts from forcing all upstream engines into one environment.
+`bootstrap_models.py` installs declared official TripoSG, TripoSplat and TripoSF weights into deterministic locations. `3dh-doctor` then checks source provenance, backend imports, CUDA, Blender and required model files before E2E.
 
-## 9. AAA E2E gate
+## AAA gate
 
-The final hard gate requires:
-
-- healthy non-flat geometry
-- overall score floor
-- render-to-reference visual score
-- rendered depth/normal stability score
-- surface appearance
-- required PBR channels
-- no selection block
-
-The manual GPU workflow runs only on a prepared self-hosted `gpu,3dh` runner. It is not automatically scheduled and therefore does not create surprise compute spend.
+Final selection must have healthy geometry, source-image visual validation, depth/normal stability, surface appearance, required PBR channels and no selection block. The manual GPU workflow publishes the final master, manifest, renders and oracle artifacts for inspection.
