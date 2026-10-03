@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 from threedh.models import Candidate, GenerationRequest
 
 from .base import GeometryBackend
-from .process import run_checked
+from .process import python_for_backend, run_checked
 
 
 class TripoSGBackend(GeometryBackend):
@@ -28,7 +27,7 @@ class TripoSGBackend(GeometryBackend):
 
         out = work_dir / f"triposg-v{index}-s{seed}.glb"
         cmd = [
-            sys.executable,
+            python_for_backend("triposg"),
             "-m",
             "scripts.inference_triposg",
             "--image-input",
@@ -53,5 +52,6 @@ class TripoSGBackend(GeometryBackend):
                 "source_views": 1,
                 "source_image_index": index,
                 "source_image": str(request.images[index]),
+                "python_executable": python_for_backend("triposg"),
             },
         )
