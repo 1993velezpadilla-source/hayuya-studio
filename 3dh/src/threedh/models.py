@@ -15,6 +15,7 @@ class GenerationRequest:
     texture_size: int = 2048
     refine_resolution: int = 1024
     enable_refine: bool = True
+    resume: bool = True
 
     def validate(self) -> None:
         if not self.images:
