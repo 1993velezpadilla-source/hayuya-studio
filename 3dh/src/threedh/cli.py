@@ -12,9 +12,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="3dh", description="3DH AAA image-to-3D engine")
     p.add_argument("images", nargs="+", type=Path)
     p.add_argument("--out", type=Path, default=Path("3dh-output"))
-    p.add_argument("--vendor-root", type=Path, default=Path(os.getenv("3DH_VENDOR_ROOT", ".3dh/vendor")))
+    p.add_argument(
+        "--vendor-root",
+        type=Path,
+        default=Path(os.getenv("3DH_VENDOR_ROOT", ".3dh/vendor")),
+    )
     p.add_argument("--mode", choices=["quality", "balanced", "fast"], default="quality")
-    p.add_argument("--faces", type=int, default=350_000)
+    p.add_argument(
+        "--faces",
+        type=int,
+        default=-1,
+        help="TripoSG face cap; -1 preserves the full-resolution master (default)",
+    )
     p.add_argument("--texture-size", type=int, default=2048)
     p.add_argument("--refine-resolution", type=int, choices=[256, 512, 1024], default=1024)
     p.add_argument("--no-refine", action="store_true")
