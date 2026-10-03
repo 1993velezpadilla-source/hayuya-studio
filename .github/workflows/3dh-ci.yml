@@ -42,7 +42,7 @@ jobs:
       - name: Install Blender
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender python3-numpy
+          sudo apt-get install -y blender python3-numpy libegl1 libgl1-mesa-dri xvfb
           blender --version
           blender --background --python-exit-code 1 --python-expr "import numpy; print('3DH_BLENDER_NUMPY_OK', numpy.__version__)"
 
@@ -55,18 +55,24 @@ jobs:
 
       - name: Spherical RGB depth normal render
         working-directory: 3dh
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          blender --background --factory-startup --python-exit-code 1             --python src/threedh/runners/blender_turntable.py --             --mesh /tmp/3dh-blender-smoke/source.glb             --out /tmp/3dh-blender-smoke/renders             --azimuth-views 4             --elevations=-20,20             --size 96             --analysis-passes
+          xvfb-run -a blender --background --factory-startup --python-exit-code 1             --python src/threedh/runners/blender_turntable.py --             --mesh /tmp/3dh-blender-smoke/source.glb             --out /tmp/3dh-blender-smoke/renders             --azimuth-views 4             --elevations=-20,20             --size 96             --analysis-passes
 
       - name: PBR transfer smoke
         working-directory: 3dh
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          blender --background --factory-startup --python-exit-code 1             --python src/threedh/runners/blender_transfer_appearance.py --             --source /tmp/3dh-blender-smoke/source.glb             --target /tmp/3dh-blender-smoke/target.glb             --output /tmp/3dh-blender-smoke/baked.glb             --texture-dir /tmp/3dh-blender-smoke/pbr             --texture-size 128
+          xvfb-run -a blender --background --factory-startup --python-exit-code 1             --python src/threedh/runners/blender_transfer_appearance.py --             --source /tmp/3dh-blender-smoke/source.glb             --target /tmp/3dh-blender-smoke/target.glb             --output /tmp/3dh-blender-smoke/baked.glb             --texture-dir /tmp/3dh-blender-smoke/pbr             --texture-size 128
 
       - name: Re-import baked GLB
         working-directory: 3dh
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          blender --background --factory-startup --python-exit-code 1             --python src/threedh/runners/blender_turntable.py --             --mesh /tmp/3dh-blender-smoke/baked.glb             --out /tmp/3dh-blender-smoke/rerenders             --azimuth-views 4             --elevations=0             --size 64
+          xvfb-run -a blender --background --factory-startup --python-exit-code 1             --python src/threedh/runners/blender_turntable.py --             --mesh /tmp/3dh-blender-smoke/baked.glb             --out /tmp/3dh-blender-smoke/rerenders             --azimuth-views 4             --elevations=0             --size 64
 
       - name: Verify Blender artifacts
         working-directory: 3dh
