@@ -11,7 +11,7 @@ class GenerationRequest:
     output_dir: Path
     mode: str = "quality"
     seeds: tuple[int, ...] = (0, 13, 37)
-    target_faces: int = 350_000
+    target_faces: int = -1
     texture_size: int = 2048
     refine_resolution: int = 1024
     enable_refine: bool = True
@@ -24,8 +24,8 @@ class GenerationRequest:
             raise FileNotFoundError(f"Missing input images: {missing}")
         if self.mode not in {"quality", "balanced", "fast"}:
             raise ValueError("mode must be quality, balanced, or fast")
-        if self.target_faces < 1_000:
-            raise ValueError("target_faces is unrealistically low")
+        if self.target_faces != -1 and self.target_faces < 1_000:
+            raise ValueError("target_faces must be -1 (preserve master) or >= 1000")
         if self.refine_resolution not in {256, 512, 1024}:
             raise ValueError("refine_resolution must be 256, 512, or 1024")
 
