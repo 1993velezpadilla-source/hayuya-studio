@@ -23,6 +23,20 @@ def inspect_mesh(path: Path) -> MeshMetrics:
     if not meshes:
         return MeshMetrics(file_size_bytes=path.stat().st_size if path.exists() else 0)
 
+    has_uv = False
+    material_tokens: set[str] = set()
+    for index, geom in enumerate(meshes):
+        try:
+            uv = getattr(geom.visual, "uv", None)
+            if uv is not None and len(uv) == len(geom.vertices):
+                has_uv = True
+            material = getattr(geom.visual, "material", None)
+            if material is not None:
+                name = getattr(material, "name", None)
+                material_tokens.add(str(name) if name else f"material-{index}")
+        except Exception:
+            pass
+
     mesh = trimesh.util.concatenate(meshes)
     faces = len(mesh.faces)
     vertices = len(mesh.vertices)
@@ -37,17 +51,6 @@ def inspect_mesh(path: Path) -> MeshMetrics:
     positive = extents[extents > 1e-9]
     extent_ratio = float(positive.min() / positive.max()) if positive.size == 3 else 0.0
 
-    has_uv = False
-    material_count = 0
-    try:
-        uv = getattr(mesh.visual, "uv", None)
-        has_uv = uv is not None and len(uv) == vertices
-        material = getattr(mesh.visual, "material", None)
-        if material is not None:
-            material_count = 1
-    except Exception:
-        pass
-
     return MeshMetrics(
         vertices=vertices,
         faces=faces,
@@ -55,7 +58,7 @@ def inspect_mesh(path: Path) -> MeshMetrics:
         degenerate_ratio=degenerate_ratio,
         watertight=bool(mesh.is_watertight),
         has_uv=has_uv,
-        material_count=material_count,
+        material_count=len(material_tokens),
         extent_ratio=extent_ratio,
         file_size_bytes=path.stat().st_size,
     )
