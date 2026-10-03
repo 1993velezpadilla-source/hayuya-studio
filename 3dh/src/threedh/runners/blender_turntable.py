@@ -17,6 +17,7 @@ def parse_args():
     p.add_argument("--out", required=True)
     p.add_argument("--views", type=int, default=24)
     p.add_argument("--size", type=int, default=384)
+    p.add_argument("--analysis-passes", action="store_true")
     return p.parse_args(argv)
 
 
@@ -52,6 +53,79 @@ def point_camera(camera, target: Vector):
     camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
 
+def _emission_output(material, color_socket):
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    for node in list(nodes):
+        nodes.remove(node)
+    output = nodes.new("ShaderNodeOutputMaterial")
+    emission = nodes.new("ShaderNodeEmission")
+    links.new(color_socket(nodes, links), emission.inputs["Color"])
+    links.new(emission.outputs["Emission"], output.inputs["Surface"])
+    return material
+
+
+def make_normal_material():
+    material = bpy.data.materials.new("3DH_NormalPass")
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    for node in list(nodes):
+        nodes.remove(node)
+
+    output = nodes.new("ShaderNodeOutputMaterial")
+    emission = nodes.new("ShaderNodeEmission")
+    geometry = nodes.new("ShaderNodeNewGeometry")
+    separate = nodes.new("ShaderNodeSeparateXYZ")
+    combine = nodes.new("ShaderNodeCombineXYZ")
+    links.new(geometry.outputs["Normal"], separate.inputs["Vector"])
+
+    for axis, source in zip(("X", "Y", "Z"), ("X", "Y", "Z")):
+        mul = nodes.new("ShaderNodeMath")
+        mul.operation = "MULTIPLY"
+        mul.inputs[1].default_value = 0.5
+        add = nodes.new("ShaderNodeMath")
+        add.operation = "ADD"
+        add.inputs[1].default_value = 0.5
+        links.new(separate.outputs[source], mul.inputs[0])
+        links.new(mul.outputs[0], add.inputs[0])
+        links.new(add.outputs[0], combine.inputs[axis])
+
+    links.new(combine.outputs["Vector"], emission.inputs["Color"])
+    links.new(emission.outputs["Emission"], output.inputs["Surface"])
+    return material
+
+
+def make_depth_material(near_distance: float, far_distance: float):
+    material = bpy.data.materials.new("3DH_DepthPass")
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    for node in list(nodes):
+        nodes.remove(node)
+
+    output = nodes.new("ShaderNodeOutputMaterial")
+    emission = nodes.new("ShaderNodeEmission")
+    camera_data = nodes.new("ShaderNodeCameraData")
+    map_range = nodes.new("ShaderNodeMapRange")
+    map_range.clamp = True
+    map_range.inputs["From Min"].default_value = near_distance
+    map_range.inputs["From Max"].default_value = far_distance
+    map_range.inputs["To Min"].default_value = 1.0
+    map_range.inputs["To Max"].default_value = 0.0
+    links.new(camera_data.outputs["View Distance"], map_range.inputs["Value"])
+    links.new(map_range.outputs["Result"], emission.inputs["Color"])
+    links.new(emission.outputs["Emission"], output.inputs["Surface"])
+    return material
+
+
+def render(scene, path: Path, override=None):
+    scene.view_layers[0].material_override = override
+    scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True)
+
+
 def main():
     args = parse_args()
     out = Path(args.out)
@@ -81,6 +155,14 @@ def main():
         except Exception:
             pass
 
+    try:
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.look = "None"
+        scene.view_settings.exposure = 0.0
+        scene.view_settings.gamma = 1.0
+    except Exception:
+        pass
+
     camera_data = bpy.data.cameras.new("3DH_Camera")
     camera = bpy.data.objects.new("3DH_Camera", camera_data)
     scene.collection.objects.link(camera)
@@ -104,15 +186,32 @@ def main():
 
     distance = radius * 3.4
     z = center.z + radius * 0.14
+    normal_material = make_normal_material() if args.analysis_passes else None
+    depth_material = (
+        make_depth_material(
+            max(1e-4, distance - radius * 1.6),
+            distance + radius * 1.6,
+        )
+        if args.analysis_passes
+        else None
+    )
+
     for i in range(args.views):
         angle = 2.0 * math.pi * i / args.views
         camera.location = Vector(
             (center.x + math.cos(angle) * distance, center.y + math.sin(angle) * distance, z)
         )
         point_camera(camera, center)
-        scene.render.filepath = str(out / f"view-{i:03d}.png")
-        bpy.ops.render.render(write_still=True)
-    print(f"3DH_RENDER_OK views={args.views} out={out}")
+
+        render(scene, out / f"view-{i:03d}.png", override=None)
+        if args.analysis_passes:
+            render(scene, out / f"normal-{i:03d}.png", override=normal_material)
+            render(scene, out / f"depth-{i:03d}.png", override=depth_material)
+
+    scene.view_layers[0].material_override = None
+    print(
+        f"3DH_RENDER_OK views={args.views} analysis={int(args.analysis_passes)} out={out}"
+    )
 
 
 if __name__ == "__main__":
