@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from threedh.matching import maximum_weight_assignment, multiview_consistency
 from threedh.models import Candidate, GenerationRequest
 
 
@@ -228,34 +229,82 @@ class VisualJudge:
                 candidate.warnings.append("low rendered depth/normal geometry stability")
 
         refs = [Image.open(p).convert("RGBA") for p in request.images]
-        per_ref: list[dict[str, float | int]] = []
-        for ref in refs:
-            best = (-1.0, 0.0, 0.0, 0)
-            for index, rendered in enumerate(renders):
+        ref_count = len(refs)
+        render_count = len(renders)
+        if ref_count > render_count:
+            candidate.warnings.append(
+                "more source images than rendered judge views; multi-view assignment unavailable"
+            )
+            return None
+
+        score_matrix = np.zeros((ref_count, render_count), dtype=np.float32)
+        sil_matrix = np.zeros_like(score_matrix)
+        color_matrix = np.zeros_like(score_matrix)
+
+        for ri, ref in enumerate(refs):
+            for vi, rendered in enumerate(renders):
                 sil = silhouette_iou(ref, rendered)
                 color = histogram_similarity(ref, rendered)
                 combined = 0.78 * sil + 0.22 * color
-                if combined > best[0]:
-                    best = (combined, sil, color, index)
+                sil_matrix[ri, vi] = sil
+                color_matrix[ri, vi] = color
+                score_matrix[ri, vi] = combined
+
+        assigned_views = maximum_weight_assignment(score_matrix)
+        per_ref: list[dict[str, float | int]] = []
+        for ri, view in enumerate(assigned_views):
             per_ref.append(
                 {
-                    "combined": best[0],
-                    "silhouette": best[1],
-                    "color": best[2],
-                    "view": best[3],
+                    "combined": float(score_matrix[ri, view]),
+                    "silhouette": float(sil_matrix[ri, view]),
+                    "color": float(color_matrix[ri, view]),
+                    "view": int(view),
+                    "angle_degrees": round(360.0 * float(view) / render_count, 3),
                 }
             )
+
+        source_pair_similarity = np.eye(ref_count, dtype=np.float32)
+        for i in range(ref_count):
+            for j in range(i + 1, ref_count):
+                sil = silhouette_iou(refs[i], refs[j])
+                color = histogram_similarity(refs[i], refs[j])
+                similarity = 0.78 * sil + 0.22 * color
+                source_pair_similarity[i, j] = similarity
+                source_pair_similarity[j, i] = similarity
+
+        multiview_score, multiview_metrics = multiview_consistency(
+            source_pair_similarity,
+            assigned_views,
+            render_count,
+        )
 
         values = np.array(
             [float(x["combined"]) for x in per_ref], dtype=np.float32
         )
         mean = float(values.mean())
         floor = float(values.min())
-        visual = 100.0 * (0.75 * mean + 0.25 * floor)
+        image_match_score = 100.0 * (0.75 * mean + 0.25 * floor)
+        visual = (
+            image_match_score
+            if ref_count <= 1
+            else 0.82 * image_match_score + 0.18 * multiview_score
+        )
+
         candidate.metadata["visual_score"] = round(visual, 3)
+        candidate.metadata["visual_image_match_score"] = round(image_match_score, 3)
+        candidate.metadata["visual_source_count"] = ref_count
         candidate.metadata["visual_matches"] = per_ref
+        candidate.metadata["multiview_consistency_score"] = round(
+            multiview_score, 3
+        )
+        candidate.metadata["multiview_consistency_metrics"] = multiview_metrics
+
         if visual < 38.0:
             candidate.warnings.append("low render-to-reference similarity")
+        if ref_count > 1 and multiview_score < 45.0:
+            candidate.warnings.append(
+                "multi-view source images collapse onto implausibly similar render angles"
+            )
         return visual
 
 
