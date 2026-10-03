@@ -11,16 +11,18 @@ from threedh.backends.triposf import TripoSFRefiner
 from threedh.backends.triposg import TripoSGBackend
 from threedh.models import Candidate, GenerationRequest, GenerationResult
 from threedh.quality import evaluate
+from threedh.visual import VisualJudge, apply_visual_score
 
 
 class ThreeDHEngine:
-    """Candidate -> judge -> retry -> high-resolution refine pipeline."""
+    """Candidate -> visual judge -> retry -> high-resolution refine -> re-judge."""
 
     def __init__(
         self,
         vendor_root: Path,
         generators: list[GeometryBackend] | None = None,
         refiner: RefinerBackend | None = None,
+        visual_judge: VisualJudge | None = None,
     ) -> None:
         self.vendor_root = Path(vendor_root)
         self.generators = generators or [
@@ -28,6 +30,7 @@ class ThreeDHEngine:
             TripoSGBackend(self.vendor_root),
         ]
         self.refiner = refiner or TripoSFRefiner(self.vendor_root)
+        self.visual_judge = visual_judge or VisualJudge()
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
         request.validate()
@@ -55,7 +58,13 @@ class ThreeDHEngine:
             for seed in seeds:
                 try:
                     candidate = backend.generate(request, seed, work)
-                    candidates.append(evaluate(candidate, request.target_faces))
+                    candidate = evaluate(candidate, request.target_faces)
+                    visual = (
+                        self.visual_judge.score(candidate, request, work)
+                        if self.visual_judge.available()
+                        else None
+                    )
+                    candidates.append(apply_visual_score(candidate, visual))
                 except Exception as exc:
                     failures.append({"backend": backend.name, "seed": seed, "error": str(exc)})
 
@@ -70,6 +79,12 @@ class ThreeDHEngine:
                 try:
                     refined = self.refiner.refine(base, request, work)
                     refined = evaluate(refined, request.target_faces)
+                    visual = (
+                        self.visual_judge.score(refined, request, work)
+                        if self.visual_judge.available()
+                        else None
+                    )
+                    refined = apply_visual_score(refined, visual)
                     refined.metadata["parent_score"] = base.score
                     candidates.append(refined)
                     if refined.score >= max(55.0, base.score - 6.0):
@@ -89,7 +104,7 @@ class ThreeDHEngine:
             json.dumps(
                 {
                     "engine": "3DH",
-                    "version": "0.1.0",
+                    "version": "0.2.0",
                     "policy": "generic input-adaptive pipeline; no photo-specific silhouette/body constants",
                     "selected": self._candidate_dict(selected),
                     "candidates": [self._candidate_dict(c) for c in candidates],
@@ -100,7 +115,12 @@ class ThreeDHEngine:
             ),
             encoding="utf-8",
         )
-        return GenerationResult(final_mesh=final_mesh, selected=selected, candidates=candidates, manifest=manifest)
+        return GenerationResult(
+            final_mesh=final_mesh,
+            selected=selected,
+            candidates=candidates,
+            manifest=manifest,
+        )
 
     @staticmethod
     def _candidate_dict(c: Candidate) -> dict:
