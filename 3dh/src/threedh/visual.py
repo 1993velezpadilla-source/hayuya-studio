@@ -183,14 +183,26 @@ class VisualJudge:
     ) -> float | None:
         if not self.available():
             return None
+        azimuth_views, elevations = self.camera_plan(request.mode)
+        lattice_tag = (
+            f"a{azimuth_views}-e"
+            + "_".join(str(int(value)) for value in elevations)
+            + f"-r{self.render_size}"
+        )
         render_dir = (
             work_dir
             / "renders"
-            / f"{candidate.backend.replace('+', '-')}-s{candidate.seed}-{candidate.stage}"
+            / (
+                f"{candidate.backend.replace('+', '-')}-s{candidate.seed}-"
+                f"{candidate.stage}-{lattice_tag}"
+            )
         )
         render_dir.mkdir(parents=True, exist_ok=True)
+        for pattern in ("view-*.png", "normal-*.png", "depth-*.png"):
+            for stale in render_dir.glob(pattern):
+                stale.unlink(missing_ok=True)
+        (render_dir / "views.json").unlink(missing_ok=True)
         runner = Path(__file__).resolve().parent / "runners" / "blender_turntable.py"
-        azimuth_views, elevations = self.camera_plan(request.mode)
         cmd = [
             str(self.blender),
             "--background",
