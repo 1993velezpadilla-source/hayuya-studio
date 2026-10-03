@@ -70,6 +70,8 @@ class BlenderAppearanceTransfer:
             str(self.blender),
             "--background",
             "--factory-startup",
+            "--python-exit-code",
+            "1",
             "--python",
             str(runner),
             "--",
