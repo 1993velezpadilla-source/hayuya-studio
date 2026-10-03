@@ -15,13 +15,14 @@ from threedh.backends.trellis import TrellisBackend
 from threedh.backends.triposf import TripoSFRefiner
 from threedh.backends.triposg import TripoSGBackend
 from threedh.models import Candidate, GenerationRequest, GenerationResult
+from threedh.oracle import TripoSplatOracle, apply_oracle_score
 from threedh.quality import evaluate
 from threedh.state import CandidateStore
 from threedh.visual import VisualJudge, apply_visual_score
 
 
 class ThreeDHEngine:
-    """Candidate -> judge -> refine -> preserve appearance -> re-judge -> master."""
+    """Hypotheses -> visual/3D judges -> refine -> PBR preserve -> master."""
 
     def __init__(
         self,
@@ -30,6 +31,7 @@ class ThreeDHEngine:
         refiner: RefinerBackend | None = None,
         visual_judge: VisualJudge | None = None,
         appearance_transfer: BlenderAppearanceTransfer | None = None,
+        gaussian_oracle: TripoSplatOracle | None = None,
     ) -> None:
         self.vendor_root = Path(vendor_root)
         self.generators = (
@@ -43,6 +45,11 @@ class ThreeDHEngine:
             appearance_transfer
             if appearance_transfer is not None
             else BlenderAppearanceTransfer()
+        )
+        self.gaussian_oracle = (
+            gaussian_oracle
+            if gaussian_oracle is not None
+            else TripoSplatOracle(self.vendor_root)
         )
 
     def _available_generators(self, request: GenerationRequest) -> list[GeometryBackend]:
@@ -66,6 +73,7 @@ class ThreeDHEngine:
         candidate: Candidate,
         request: GenerationRequest,
         work: Path,
+        oracle_paths: list[Path] | None = None,
     ) -> Candidate:
         candidate = evaluate(candidate, request.target_faces)
         visual = (
@@ -73,12 +81,51 @@ class ThreeDHEngine:
             if self.visual_judge.available()
             else None
         )
-        return apply_visual_score(candidate, visual)
+        candidate = apply_visual_score(candidate, visual)
+        if oracle_paths:
+            try:
+                oracle_score = self.gaussian_oracle.score(candidate, oracle_paths)
+                candidate = apply_oracle_score(candidate, oracle_score)
+            except Exception as exc:
+                candidate.warnings.append(f"gaussian oracle scoring failed: {exc}")
+        return candidate
 
     @staticmethod
     def _mark_resumed(candidate: Candidate) -> Candidate:
         candidate.metadata = {**candidate.metadata, "resumed_from_checkpoint": True}
         return candidate
+
+    def _prepare_oracle(
+        self,
+        request: GenerationRequest,
+        work: Path,
+        failures: list[dict[str, str | int]],
+    ) -> list[Path]:
+        if (
+            not request.enable_gaussian_oracle
+            or request.mode == "fast"
+            or not self.gaussian_oracle.available()
+        ):
+            return []
+
+        max_views = 1 if request.mode == "balanced" else None
+        try:
+            return self.gaussian_oracle.generate(
+                request,
+                work,
+                max_views=max_views,
+                num_gaussians=131072,
+                seed=19,
+            )
+        except Exception as exc:
+            failures.append(
+                {
+                    "backend": "triposplat-oracle",
+                    "seed": 19,
+                    "error": str(exc),
+                }
+            )
+            return []
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
         request.validate()
@@ -89,6 +136,8 @@ class ThreeDHEngine:
 
         candidates: list[Candidate] = []
         failures: list[dict[str, str | int]] = []
+        oracle_paths = self._prepare_oracle(request, work, failures)
+
         available = self._available_generators(request)
         if not available:
             raise RuntimeError(
@@ -115,11 +164,14 @@ class ThreeDHEngine:
                         backend.generate(request, seed, work),
                         request,
                         work,
+                        oracle_paths,
                     )
                     store.save(key, candidate)
                     candidates.append(candidate)
                 except Exception as exc:
-                    failures.append({"backend": backend.name, "seed": seed, "error": str(exc)})
+                    failures.append(
+                        {"backend": backend.name, "seed": seed, "error": str(exc)}
+                    )
 
         if not candidates:
             raise RuntimeError(f"All 3DH candidate generators failed: {failures}")
@@ -131,7 +183,9 @@ class ThreeDHEngine:
             for base in candidates[: min(3, len(candidates))]:
                 base_fp = store.mesh_fingerprint(base)[:20]
                 extra = f"{base.backend}|{base_fp}"
-                final_key = store.key("refined-final", self.refiner.name, base.seed, extra)
+                final_key = store.key(
+                    "refined-final", self.refiner.name, base.seed, extra
+                )
                 cached_final = store.load(final_key) if request.resume else None
 
                 if cached_final is not None:
@@ -145,7 +199,9 @@ class ThreeDHEngine:
                     continue
 
                 try:
-                    raw_key = store.key("refined-raw", self.refiner.name, base.seed, extra)
+                    raw_key = store.key(
+                        "refined-raw", self.refiner.name, base.seed, extra
+                    )
                     refined = store.load(raw_key) if request.resume else None
                     if refined is None:
                         refined = self.refiner.refine(base, request, work)
@@ -154,8 +210,7 @@ class ThreeDHEngine:
                     else:
                         refined = self._mark_resumed(refined)
 
-                    parent_has_appearance = has_surface_appearance(base)
-                    if parent_has_appearance:
+                    if has_surface_appearance(base):
                         if self.appearance_transfer.available():
                             try:
                                 refined = self.appearance_transfer.transfer(
@@ -170,20 +225,21 @@ class ThreeDHEngine:
                                         "error": str(exc),
                                     }
                                 )
+
                         regression = appearance_regression_reason(base, refined)
                         if regression is not None:
                             refined.metadata["selection_blocked_reason"] = regression
                             refined.warnings.append(
-                                "refinement kept for inspection but blocked from final selection "
-                                f"because parent appearance/PBR regressed: {regression}"
+                                "refinement kept for inspection but blocked from final "
+                                f"selection because parent appearance/PBR regressed: {regression}"
                             )
 
-                    visual = (
-                        self.visual_judge.score(refined, request, work)
-                        if self.visual_judge.available()
-                        else None
+                    refined = self._judge(
+                        refined,
+                        request,
+                        work,
+                        oracle_paths,
                     )
-                    refined = apply_visual_score(refined, visual)
                     refined.metadata["parent_score"] = base.score
                     store.save(final_key, refined)
                     candidates.append(refined)
@@ -195,7 +251,11 @@ class ThreeDHEngine:
                         break
                 except Exception as exc:
                     failures.append(
-                        {"backend": self.refiner.name, "seed": base.seed, "error": str(exc)}
+                        {
+                            "backend": self.refiner.name,
+                            "seed": base.seed,
+                            "error": str(exc),
+                        }
                     )
 
         final_dir = out / "final"
@@ -209,12 +269,15 @@ class ThreeDHEngine:
             json.dumps(
                 {
                     "engine": "3DH",
-                    "version": "0.3.0",
+                    "version": "0.4.0",
                     "policy": (
                         "generic input-adaptive pipeline; full-resolution master; "
-                        "content-addressed resume; no photo-specific silhouette/body constants"
+                        "content-addressed resume; independent Gaussian oracle; "
+                        "no photo-specific silhouette/body constants"
                     ),
                     "resume_enabled": request.resume,
+                    "gaussian_oracle_enabled": request.enable_gaussian_oracle,
+                    "gaussian_oracle_assets": [str(p) for p in oracle_paths],
                     "selected": self._candidate_dict(selected),
                     "candidates": [self._candidate_dict(c) for c in candidates],
                     "failures": failures,
