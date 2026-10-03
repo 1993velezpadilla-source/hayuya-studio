@@ -17,6 +17,7 @@ from threedh.backends.triposg import TripoSGBackend
 from threedh.models import Candidate, GenerationRequest, GenerationResult
 from threedh.oracle import TripoSplatOracle, apply_oracle_score
 from threedh.quality import evaluate
+from threedh.report import write_diagnostic_report
 from threedh.state import CandidateStore
 from threedh.visual import VisualJudge, apply_visual_score
 
@@ -269,7 +270,7 @@ class ThreeDHEngine:
             json.dumps(
                 {
                     "engine": "3DH",
-                    "version": "0.4.0",
+                    "version": "0.5.0",
                     "policy": (
                         "generic input-adaptive pipeline; full-resolution master; "
                         "content-addressed resume; independent Gaussian oracle; "
@@ -287,6 +288,8 @@ class ThreeDHEngine:
             ),
             encoding="utf-8",
         )
+        write_diagnostic_report(out, selected, candidates, failures)
+
         return GenerationResult(
             final_mesh=final_mesh,
             selected=selected,
