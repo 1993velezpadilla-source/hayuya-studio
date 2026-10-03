@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 from threedh.models import Candidate, GenerationRequest
 
 from .base import RefinerBackend
-from .process import run_checked
+from .process import python_for_backend, run_checked
 
 
 def _source_normalization(mesh_path: Path) -> tuple[list[float], float]:
@@ -69,7 +68,7 @@ class TripoSFRefiner(RefinerBackend):
         center, scale = _source_normalization(candidate.mesh_path)
 
         cmd = [
-            sys.executable,
+            python_for_backend("triposf"),
             "inference.py",
             "--mesh-path",
             str(candidate.mesh_path.resolve()),
@@ -103,6 +102,7 @@ class TripoSFRefiner(RefinerBackend):
                 "triposf_source_scale": scale,
                 "triposf_transform_restored": True,
                 "triposf_output_format": "glb",
+                "python_executable": python_for_backend("triposf"),
                 "appearance_parent": str(candidate.mesh_path),
                 "log_tail_refine": log[-2000:],
             },
