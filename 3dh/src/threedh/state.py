@@ -7,7 +7,7 @@ from pathlib import Path
 
 from threedh.models import Candidate, GenerationRequest, MeshMetrics
 
-PIPELINE_STATE_VERSION = "3dh-0.3.0"
+PIPELINE_STATE_VERSION = "3dh-0.4.0"
 
 
 def _sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
@@ -41,6 +41,7 @@ class CandidateStore:
             "target_faces": request.target_faces,
             "texture_size": request.texture_size,
             "refine_resolution": request.refine_resolution,
+            "enable_gaussian_oracle": request.enable_gaussian_oracle,
         }
         h.update(json.dumps(payload, sort_keys=True).encode("utf-8"))
         return h.hexdigest()
