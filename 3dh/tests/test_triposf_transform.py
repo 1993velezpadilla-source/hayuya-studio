@@ -18,7 +18,7 @@ def test_triposf_inverse_normalization_restores_source_space(tmp_path):
     reconstructed = tmp_path / "reconstructed.obj"
     normalized.export(reconstructed)
 
-    restored = tmp_path / "restored.obj"
+    restored = tmp_path / "restored.glb"
     _restore_source_space(reconstructed, restored, center, scale)
     loaded = trimesh.load(restored, process=False, force="mesh")
 
