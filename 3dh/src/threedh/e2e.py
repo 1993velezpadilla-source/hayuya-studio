@@ -64,8 +64,15 @@ def evaluate_aaa_gate(
         reasons.append("Gaussian 3D oracle score missing")
 
     source_count = int(metadata.get("visual_source_count", 1) or 1)
+    unique_observations = int(
+        metadata.get("unique_source_observations", source_count) or source_count
+    )
     multiview = metadata.get("multiview_consistency_score")
     if source_count > 1:
+        if unique_observations <= 1:
+            reasons.append(
+                "multiple source files collapse to one unique camera observation"
+            )
         if multiview is None:
             reasons.append("multi-view consistency score missing")
         elif float(multiview) < min_multiview_consistency:
@@ -90,6 +97,8 @@ def evaluate_aaa_gate(
         "render_geometry_score": geometry,
         "gaussian_oracle_score": oracle,
         "multiview_consistency_score": multiview,
+        "source_count": source_count,
+        "unique_source_observations": unique_observations,
         "metrics": asdict(metrics),
         "backend": candidate.backend,
         "seed": candidate.seed,
