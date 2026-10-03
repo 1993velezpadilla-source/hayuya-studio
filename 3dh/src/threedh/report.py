@@ -50,6 +50,12 @@ def candidate_diagnostics(candidate: Candidate) -> dict:
     if oracle is not None and float(oracle) < 30.0:
         issues.append({"code": "low_gaussian_oracle_agreement", "value": float(oracle)})
 
+    consensus = md.get("cross_engine_consensus_score")
+    if consensus is not None and float(consensus) < 22.0:
+        issues.append(
+            {"code": "cross_engine_geometry_disagreement", "value": float(consensus)}
+        )
+
     matches = md.get("visual_matches") or []
     worst_match = None
     if matches:
@@ -89,6 +95,10 @@ def candidate_diagnostics(candidate: Candidate) -> dict:
         "render_geometry_score": geom,
         "multiview_consistency_score": multi,
         "gaussian_oracle_score": oracle,
+        "cross_engine_consensus_score": consensus,
+        "cross_engine_consensus_families": md.get(
+            "cross_engine_consensus_families", {}
+        ),
         "worst_source_match": worst_match,
         "issues": issues,
         "warnings": list(candidate.warnings),
