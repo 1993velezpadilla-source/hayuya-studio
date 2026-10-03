@@ -101,13 +101,99 @@ def _backend_python_status(name: str) -> dict:
         }
 
 
+def _backend_import_probe(name: str, root: Path) -> dict:
+    executable = python_for_backend(name)
+    imports = {
+        "triposg": (
+            "import torch,pymeshlab,diffusers,transformers,huggingface_hub;"
+            "import triposg;"
+            "print('3DH_IMPORT_OK')"
+        ),
+        "trellis": (
+            "import torch;"
+            "import trellis;"
+            "from trellis.pipelines import TrellisImageTo3DPipeline;"
+            "print('3DH_IMPORT_OK')"
+        ),
+        "triposf": (
+            "import torch,open3d,safetensors,omegaconf;"
+            "import triposf;"
+            "print('3DH_IMPORT_OK')"
+        ),
+    }
+    script = (
+        "import sys;"
+        f"sys.path.insert(0,{str(root)!r});"
+        + imports[name]
+    )
+    try:
+        proc = subprocess.run(
+            [executable, "-c", script],
+            cwd=str(root),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=90,
+            check=False,
+        )
+        return {
+            "imports_ok": proc.returncode == 0
+            and "3DH_IMPORT_OK" in proc.stdout,
+            "import_log_tail": proc.stdout[-1600:],
+        }
+    except Exception as exc:
+        return {
+            "imports_ok": False,
+            "import_log_tail": str(exc),
+        }
+
+
+def _triposf_weight_status(root: Path) -> dict:
+    config = root / "configs" / "TripoSFVAE_1024.yaml"
+    if not config.is_file():
+        return {
+            "weights_ok": False,
+            "weight_path": None,
+            "weight_reason": "1024 config missing",
+        }
+    weight_rel = None
+    for line in config.read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith("weight:"):
+            weight_rel = line.split(":", 1)[1].strip()
+            break
+    if not weight_rel:
+        return {
+            "weights_ok": False,
+            "weight_path": None,
+            "weight_reason": "weight entry missing from 1024 config",
+        }
+    path = root / weight_rel
+    return {
+        "weights_ok": path.is_file(),
+        "weight_path": str(path),
+        "weight_reason": "ok" if path.is_file() else "checkpoint missing",
+    }
+
+
 def doctor(vendor_root: Path, lock_path: Path) -> tuple[dict, bool]:
     source_status = audit_all(lock_path, vendor_root)
     cuda = _cuda_status()
-    backend_envs = {
-        name: _backend_python_status(name)
-        for name in ("triposg", "trellis", "triposf")
+    roots = {
+        "triposg": vendor_root / "TripoSG",
+        "trellis": vendor_root / "TRELLIS",
+        "triposf": vendor_root / "TripoSF",
     }
+    backend_envs = {}
+    for name, root in roots.items():
+        env = _backend_python_status(name)
+        env.update(_backend_import_probe(name, root))
+        if name == "triposf":
+            env.update(_triposf_weight_status(root))
+        else:
+            env["weights_ok"] = True
+            env["weight_reason"] = "downloaded/cached by upstream runtime"
+        backend_envs[name] = env
+
     report = {
         "python": sys.version.split()[0],
         "git": _command_version("git", ["--version"]),
@@ -120,10 +206,16 @@ def doctor(vendor_root: Path, lock_path: Path) -> tuple[dict, bool]:
     source_ok = all(x.ok for x in source_status)
     tools_ok = report["git"] is not None and report["blender"] is not None
     env_ok = all(
-        env.get("ok") and env.get("torch_installed") and env.get("cuda")
+        env.get("ok")
+        and env.get("torch_installed")
+        and env.get("cuda")
+        and env.get("imports_ok")
+        and env.get("weights_ok")
         for env in backend_envs.values()
     )
-    gpu_ok = bool(cuda["torch_cuda_available"]) or env_ok
+    gpu_ok = bool(cuda["torch_cuda_available"]) or any(
+        env.get("cuda") for env in backend_envs.values()
+    )
     ready = source_ok and tools_ok and gpu_ok and env_ok
     report["ready_for_gpu_e2e"] = ready
     return report, ready
@@ -155,8 +247,11 @@ def main() -> int:
         )
         for name, env in report["backend_envs"].items():
             print(
-                f"backend_env={name} ok={int(bool(env.get('ok')))} "
+                f"backend_env={name} "
+                f"runtime={int(bool(env.get('ok')))} "
                 f"cuda={int(bool(env.get('cuda')))} "
+                f"imports={int(bool(env.get('imports_ok')))} "
+                f"weights={int(bool(env.get('weights_ok')))} "
                 f"python={env.get('configured_executable')}"
             )
         for source in report["sources"]:
