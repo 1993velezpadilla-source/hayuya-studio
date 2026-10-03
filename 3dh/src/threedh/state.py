@@ -7,6 +7,8 @@ from pathlib import Path
 
 from threedh.models import Candidate, GenerationRequest, MeshMetrics
 
+PIPELINE_STATE_VERSION = "3dh-0.3.0"
+
 
 def _sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
     h = hashlib.sha256()
@@ -30,6 +32,7 @@ class CandidateStore:
     @staticmethod
     def _request_fingerprint(request: GenerationRequest) -> str:
         h = hashlib.sha256()
+        h.update(PIPELINE_STATE_VERSION.encode("ascii"))
         for image in request.images:
             path = Path(image).resolve()
             h.update(str(path.name).encode("utf-8"))
