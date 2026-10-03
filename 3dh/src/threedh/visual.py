@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from threedh.matching import maximum_weight_assignment, multiview_consistency
+from threedh.matching import assign_source_groups, multiview_consistency
 from threedh.models import Candidate, GenerationRequest
 
 
@@ -160,10 +160,17 @@ def render_geometry_stability(render_dir: Path) -> tuple[float, dict] | None:
 class VisualJudge:
     """Generic render-to-reference + rendered geometry stability judge."""
 
-    def __init__(self, blender: str | None = None, views: int = 24, render_size: int = 384):
+    def __init__(self, blender: str | None = None, render_size: int = 384):
         self.blender = blender or shutil.which("blender")
-        self.views = views
         self.render_size = render_size
+
+    @staticmethod
+    def camera_plan(mode: str) -> tuple[int, tuple[float, ...]]:
+        if mode == "quality":
+            return 16, (-30.0, 0.0, 30.0)
+        if mode == "balanced":
+            return 12, (-20.0, 20.0)
+        return 12, (0.0,)
 
     def available(self) -> bool:
         return bool(self.blender)
@@ -183,6 +190,7 @@ class VisualJudge:
         )
         render_dir.mkdir(parents=True, exist_ok=True)
         runner = Path(__file__).resolve().parent / "runners" / "blender_turntable.py"
+        azimuth_views, elevations = self.camera_plan(request.mode)
         cmd = [
             str(self.blender),
             "--background",
@@ -194,8 +202,10 @@ class VisualJudge:
             str(candidate.mesh_path.resolve()),
             "--out",
             str(render_dir.resolve()),
-            "--views",
-            str(self.views),
+            "--azimuth-views",
+            str(azimuth_views),
+            "--elevations",
+            ",".join(str(value) for value in elevations),
             "--size",
             str(self.render_size),
             "--analysis-passes",
@@ -220,6 +230,28 @@ class VisualJudge:
         ]
         if not renders:
             return None
+
+        view_metadata = None
+        views_json = render_dir / "views.json"
+        if views_json.is_file():
+            try:
+                import json
+
+                view_payload = json.loads(views_json.read_text(encoding="utf-8"))
+                view_metadata = list(view_payload.get("views") or [])
+                if len(view_metadata) != len(renders):
+                    candidate.warnings.append(
+                        "render camera metadata count does not match rendered image count"
+                    )
+                    view_metadata = None
+                else:
+                    candidate.metadata["camera_lattice"] = {
+                        "azimuth_views": view_payload.get("azimuth_views"),
+                        "elevations_deg": view_payload.get("elevations_deg"),
+                        "total_views": view_payload.get("total_views"),
+                    }
+            except Exception as exc:
+                candidate.warnings.append(f"camera metadata read failed: {exc}")
 
         geometry = render_geometry_stability(render_dir)
         if geometry is not None:
@@ -251,19 +283,6 @@ class VisualJudge:
                 color_matrix[ri, vi] = color
                 score_matrix[ri, vi] = combined
 
-        assigned_views = maximum_weight_assignment(score_matrix)
-        per_ref: list[dict[str, float | int]] = []
-        for ri, view in enumerate(assigned_views):
-            per_ref.append(
-                {
-                    "combined": float(score_matrix[ri, view]),
-                    "silhouette": float(sil_matrix[ri, view]),
-                    "color": float(color_matrix[ri, view]),
-                    "view": int(view),
-                    "angle_degrees": round(360.0 * float(view) / render_count, 3),
-                }
-            )
-
         source_pair_similarity = np.eye(ref_count, dtype=np.float32)
         for i in range(ref_count):
             for j in range(i + 1, ref_count):
@@ -273,10 +292,34 @@ class VisualJudge:
                 source_pair_similarity[i, j] = similarity
                 source_pair_similarity[j, i] = similarity
 
+        assigned_views, source_groups = assign_source_groups(
+            score_matrix,
+            source_pair_similarity,
+        )
+        per_ref: list[dict[str, float | int]] = []
+        for ri, view in enumerate(assigned_views):
+            item = {
+                "combined": float(score_matrix[ri, view]),
+                "silhouette": float(sil_matrix[ri, view]),
+                "color": float(color_matrix[ri, view]),
+                "view": int(view),
+            }
+            if view_metadata is not None:
+                camera = view_metadata[int(view)]
+                item["azimuth_degrees"] = float(camera["azimuth_deg"])
+                item["elevation_degrees"] = float(camera["elevation_deg"])
+                item["angle_degrees"] = float(camera["azimuth_deg"])
+            else:
+                item["angle_degrees"] = round(
+                    360.0 * float(view) / render_count, 3
+                )
+            per_ref.append(item)
+
         multiview_score, multiview_metrics = multiview_consistency(
             source_pair_similarity,
             assigned_views,
             render_count,
+            view_metadata=view_metadata,
         )
 
         values = np.array(
@@ -295,6 +338,8 @@ class VisualJudge:
         candidate.metadata["visual_image_match_score"] = round(image_match_score, 3)
         candidate.metadata["visual_source_count"] = ref_count
         candidate.metadata["visual_matches"] = per_ref
+        candidate.metadata["source_duplicate_groups"] = source_groups
+        candidate.metadata["unique_source_observations"] = len(source_groups)
         candidate.metadata["multiview_consistency_score"] = round(
             multiview_score, 3
         )
