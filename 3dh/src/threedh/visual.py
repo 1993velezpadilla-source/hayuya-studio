@@ -19,7 +19,9 @@ def _tight_binary(mask: np.ndarray, size: int = 224) -> np.ndarray:
     h, w = crop.shape
     scale = min((size - 16) / max(w, 1), (size - 16) / max(h, 1))
     nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
-    resized = Image.fromarray((crop * 255).astype(np.uint8)).resize((nw, nh), Image.Resampling.NEAREST)
+    resized = Image.fromarray((crop * 255).astype(np.uint8)).resize(
+        (nw, nh), Image.Resampling.NEAREST
+    )
     canvas = np.zeros((size, size), dtype=bool)
     x0, y0 = (size - nw) // 2, (size - nh) // 2
     canvas[y0 : y0 + nh, x0 : x0 + nw] = np.asarray(resized) > 127
@@ -61,7 +63,9 @@ def _foreground_hist(image: Image.Image, bins: int = 16) -> np.ndarray:
         return np.zeros(bins * 3, dtype=np.float32)
     hist = []
     for channel in range(3):
-        h, _ = np.histogram(pixels[:, channel], bins=bins, range=(0, 256), density=False)
+        h, _ = np.histogram(
+            pixels[:, channel], bins=bins, range=(0, 256), density=False
+        )
         h = h.astype(np.float32)
         h /= max(float(h.sum()), 1.0)
         hist.append(h)
@@ -76,8 +80,84 @@ def histogram_similarity(a: Image.Image, b: Image.Image) -> float:
     return float(np.clip(np.dot(ha, hb) / denom, 0.0, 1.0))
 
 
+def _rgba_data(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    rgba = np.asarray(Image.open(path).convert("RGBA"), dtype=np.float32) / 255.0
+    return rgba[..., :3], rgba[..., 3] > 0.08
+
+
+def _adjacent_jump_fraction(
+    values: np.ndarray,
+    mask: np.ndarray,
+    threshold: float,
+) -> float:
+    fractions = []
+    for axis in (0, 1):
+        if axis == 0:
+            a, b = values[:-1], values[1:]
+            valid = mask[:-1] & mask[1:]
+        else:
+            a, b = values[:, :-1], values[:, 1:]
+            valid = mask[:, :-1] & mask[:, 1:]
+        if not np.any(valid):
+            continue
+        delta = np.linalg.norm(a - b, axis=-1) if values.ndim == 3 else np.abs(a - b)
+        fractions.append(float(np.mean(delta[valid] > threshold)))
+    return float(np.mean(fractions)) if fractions else 1.0
+
+
+def render_geometry_stability(render_dir: Path) -> tuple[float, dict] | None:
+    normals = sorted(render_dir.glob("normal-*.png"))
+    depths = sorted(render_dir.glob("depth-*.png"))
+    if not normals or len(normals) != len(depths):
+        return None
+
+    occupancies = []
+    normal_jumps = []
+    depth_jumps = []
+    for normal_path, depth_path in zip(normals, depths):
+        normal_rgb, normal_mask = _rgba_data(normal_path)
+        depth_rgb, depth_mask = _rgba_data(depth_path)
+        mask = normal_mask & depth_mask
+        occupancies.append(float(mask.mean()))
+
+        normal_jumps.append(
+            _adjacent_jump_fraction(normal_rgb, mask, threshold=0.58)
+        )
+        depth_scalar = depth_rgb.mean(axis=2)
+        depth_jumps.append(
+            _adjacent_jump_fraction(depth_scalar, mask, threshold=0.30)
+        )
+
+    occupancy = np.asarray(occupancies, dtype=np.float32)
+    median_occ = float(np.median(occupancy))
+    floor_occ = float(np.min(occupancy))
+    coverage_ratio = floor_occ / max(median_occ, 1e-6)
+    coverage_score = float(np.clip(coverage_ratio / 0.18, 0.0, 1.0))
+
+    normal_jump = float(np.mean(normal_jumps))
+    depth_jump = float(np.mean(depth_jumps))
+    normal_score = float(np.clip(1.0 - normal_jump / 0.16, 0.0, 1.0))
+    depth_score = float(np.clip(1.0 - depth_jump / 0.13, 0.0, 1.0))
+
+    score = 100.0 * (
+        0.30 * coverage_score
+        + 0.38 * normal_score
+        + 0.32 * depth_score
+    )
+    metrics = {
+        "views": len(normals),
+        "occupancy_median": round(median_occ, 5),
+        "occupancy_floor": round(floor_occ, 5),
+        "coverage_ratio": round(coverage_ratio, 5),
+        "severe_normal_jump_fraction": round(normal_jump, 5),
+        "severe_depth_jump_fraction": round(depth_jump, 5),
+        "score": round(score, 3),
+    }
+    return score, metrics
+
+
 class VisualJudge:
-    """Generic render-to-reference judge with no human/object-class assumptions."""
+    """Generic render-to-reference + rendered geometry stability judge."""
 
     def __init__(self, blender: str | None = None, views: int = 24, render_size: int = 384):
         self.blender = blender or shutil.which("blender")
@@ -87,10 +167,19 @@ class VisualJudge:
     def available(self) -> bool:
         return bool(self.blender)
 
-    def score(self, candidate: Candidate, request: GenerationRequest, work_dir: Path) -> float | None:
+    def score(
+        self,
+        candidate: Candidate,
+        request: GenerationRequest,
+        work_dir: Path,
+    ) -> float | None:
         if not self.available():
             return None
-        render_dir = work_dir / "renders" / f"{candidate.backend.replace('+', '-')}-s{candidate.seed}-{candidate.stage}"
+        render_dir = (
+            work_dir
+            / "renders"
+            / f"{candidate.backend.replace('+', '-')}-s{candidate.seed}-{candidate.stage}"
+        )
         render_dir.mkdir(parents=True, exist_ok=True)
         runner = Path(__file__).resolve().parent / "runners" / "blender_turntable.py"
         cmd = [
@@ -108,6 +197,7 @@ class VisualJudge:
             str(self.views),
             "--size",
             str(self.render_size),
+            "--analysis-passes",
         ]
         proc = subprocess.run(
             cmd,
@@ -115,16 +205,28 @@ class VisualJudge:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             check=False,
-            timeout=20 * 60,
+            timeout=30 * 60,
         )
         if proc.returncode != 0:
             candidate.warnings.append("visual judge render failed")
             candidate.metadata["visual_render_log_tail"] = proc.stdout[-1600:]
             return None
 
-        renders = [Image.open(p).convert("RGBA") for p in sorted(render_dir.glob("view-*.png"))]
+        renders = [
+            Image.open(p).convert("RGBA")
+            for p in sorted(render_dir.glob("view-*.png"))
+        ]
         if not renders:
             return None
+
+        geometry = render_geometry_stability(render_dir)
+        if geometry is not None:
+            geometry_score, geometry_metrics = geometry
+            candidate.metadata["render_geometry_score"] = round(geometry_score, 3)
+            candidate.metadata["render_geometry_metrics"] = geometry_metrics
+            if geometry_score < 45.0:
+                candidate.warnings.append("low rendered depth/normal geometry stability")
+
         refs = [Image.open(p).convert("RGBA") for p in request.images]
         per_ref: list[dict[str, float | int]] = []
         for ref in refs:
@@ -135,9 +237,18 @@ class VisualJudge:
                 combined = 0.78 * sil + 0.22 * color
                 if combined > best[0]:
                     best = (combined, sil, color, index)
-            per_ref.append({"combined": best[0], "silhouette": best[1], "color": best[2], "view": best[3]})
+            per_ref.append(
+                {
+                    "combined": best[0],
+                    "silhouette": best[1],
+                    "color": best[2],
+                    "view": best[3],
+                }
+            )
 
-        values = np.array([float(x["combined"]) for x in per_ref], dtype=np.float32)
+        values = np.array(
+            [float(x["combined"]) for x in per_ref], dtype=np.float32
+        )
         mean = float(values.mean())
         floor = float(values.min())
         visual = 100.0 * (0.75 * mean + 0.25 * floor)
@@ -149,9 +260,18 @@ class VisualJudge:
 
 
 def apply_visual_score(candidate: Candidate, visual_score: float | None) -> Candidate:
-    if visual_score is None:
-        return candidate
+    geometry_score = candidate.metadata.get("render_geometry_score")
     mesh_score = candidate.score
     candidate.metadata["mesh_score"] = round(mesh_score, 3)
-    candidate.score = 0.62 * mesh_score + 0.38 * visual_score
+
+    if visual_score is not None and geometry_score is not None:
+        candidate.score = (
+            0.50 * mesh_score
+            + 0.36 * float(visual_score)
+            + 0.14 * float(geometry_score)
+        )
+    elif visual_score is not None:
+        candidate.score = 0.62 * mesh_score + 0.38 * float(visual_score)
+    elif geometry_score is not None:
+        candidate.score = 0.82 * mesh_score + 0.18 * float(geometry_score)
     return candidate
