@@ -26,7 +26,12 @@ def main() -> int:
 
     lock = json.loads(args.lock.read_text(encoding="utf-8"))
     args.vendor_root.mkdir(parents=True, exist_ok=True)
-    names = {"triposg": "TripoSG", "triposf": "TripoSF", "trellis": "TRELLIS"}
+    names = {
+        "triposg": "TripoSG",
+        "triposf": "TripoSF",
+        "trellis": "TRELLIS",
+        "triposplat": "TripoSplat",
+    }
 
     for key, spec in lock["sources"].items():
         dst = args.vendor_root / names[key]
