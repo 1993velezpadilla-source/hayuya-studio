@@ -213,6 +213,7 @@ class VisualJudge:
             candidate.metadata["visual_render_log_tail"] = proc.stdout[-1600:]
             return None
 
+        candidate.metadata["render_dir"] = str(render_dir)
         renders = [
             Image.open(p).convert("RGBA")
             for p in sorted(render_dir.glob("view-*.png"))
