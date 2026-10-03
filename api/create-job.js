@@ -175,8 +175,8 @@ module.exports=async function handler(req,res){
       portable_target:portable,
       gpu_vram:24,
       backends:refFiles.length
-        ?"trellis,hunyuan3d_2_1,unique3d,trellis2,triposg,spar3d,triposr"
-        :"hunyuan3d_2_1,unique3d,trellis2,triposg,spar3d,triposr",
+        ?"trellis,hunyuan3d_2_1,unique3d,hi3dgen,trellis2,triposg,spar3d,triposr"
+        :"hunyuan3d_2_1,unique3d,hi3dgen,trellis2,triposg,spar3d,triposr",
       retry_token:"web-"+stamp
     };
     const requestPath=`hayuya/jobs/requests/${jobId}.json`;
