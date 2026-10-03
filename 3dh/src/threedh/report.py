@@ -64,6 +64,10 @@ def candidate_diagnostics(candidate: Candidate) -> dict:
             "color": round(float(worst.get("color", 0.0)) * 100.0, 3),
             "render_view": int(worst.get("view", 0)),
             "angle_degrees": float(worst.get("angle_degrees", 0.0)),
+            "azimuth_degrees": float(
+                worst.get("azimuth_degrees", worst.get("angle_degrees", 0.0))
+            ),
+            "elevation_degrees": float(worst.get("elevation_degrees", 0.0)),
         }
         if worst_match["combined"] < 38.0:
             issues.append(
@@ -98,9 +102,19 @@ def create_contact_sheet(
     columns: int = 6,
     thumb_size: int = 256,
 ) -> Path | None:
-    paths = sorted(Path(render_dir).glob("view-*.png"))
+    render_dir = Path(render_dir)
+    paths = sorted(render_dir.glob("view-*.png"))
     if not paths:
         return None
+
+    view_metadata = []
+    views_json = render_dir / "views.json"
+    if views_json.is_file():
+        try:
+            payload = json.loads(views_json.read_text(encoding="utf-8"))
+            view_metadata = list(payload.get("views") or [])
+        except Exception:
+            view_metadata = []
 
     rows = (len(paths) + columns - 1) // columns
     label_h = 28
@@ -119,8 +133,20 @@ def create_contact_sheet(
         x = cell_x + (thumb_size - image.width) // 2
         y = cell_y + (thumb_size - image.height) // 2
         sheet.paste(image, (x, y))
-        angle = 360.0 * idx / max(len(paths), 1)
-        draw.text((cell_x + 6, cell_y + thumb_size + 5), f"view {idx:02d} / {angle:.0f}°", fill=(240, 240, 240))
+        if idx < len(view_metadata):
+            view = view_metadata[idx]
+            label = (
+                f"v{idx:02d} az {float(view.get('azimuth_deg', 0.0)):.0f}° "
+                f"el {float(view.get('elevation_deg', 0.0)):.0f}°"
+            )
+        else:
+            angle = 360.0 * idx / max(len(paths), 1)
+            label = f"v{idx:02d} / {angle:.0f}°"
+        draw.text(
+            (cell_x + 6, cell_y + thumb_size + 5),
+            label,
+            fill=(240, 240, 240),
+        )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(output_path, quality=92)
@@ -132,6 +158,8 @@ def write_diagnostic_report(
     selected: Candidate,
     candidates: list[Candidate],
     failures: list[dict],
+    *,
+    source_quality: list[dict] | None = None,
 ) -> tuple[Path, Path, Path | None]:
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -144,7 +172,8 @@ def write_diagnostic_report(
     selected_diag = candidate_diagnostics(selected)
     payload = {
         "engine": "3DH",
-        "version": "0.5.0",
+        "version": "0.6.0",
+        "source_quality": source_quality or [],
         "selected": selected_diag,
         "candidates": ranked,
         "backend_failures": failures,
@@ -194,6 +223,24 @@ def write_diagnostic_report(
         )
 
     selected_issues = issue_text(selected_diag)
+    source_rows = []
+    for index, item in enumerate(source_quality or []):
+        warnings = "; ".join(item.get("warnings") or []) or "PASS"
+        source_rows.append(
+            "<tr>"
+            f"<td>{index}</td>"
+            f"<td>{html.escape(str(item.get('width')))}×{html.escape(str(item.get('height')))}</td>"
+            f"<td>{float(item.get('score', 0.0)):.1f}</td>"
+            f"<td>{html.escape(warnings)}</td>"
+            "</tr>"
+        )
+    source_table = (
+        "<div class='card'><h2>Source image QA</h2>"
+        "<table><thead><tr><th>#</th><th>Resolution</th><th>QA</th><th>Warnings</th></tr></thead>"
+        f"<tbody>{''.join(source_rows)}</tbody></table></div>"
+        if source_rows
+        else ""
+    )
     sheet_html = (
         '<p><img src="3dh-selected-turntable.jpg" '
         'style="max-width:100%;height:auto;border-radius:8px" '
@@ -218,7 +265,7 @@ th,td{{text-align:left;padding:8px;border-bottom:1px solid #333;vertical-align:t
 </style>
 </head>
 <body>
-<h1>3DH v0.5 Diagnostic Report</h1>
+<h1>3DH v0.6 Diagnostic Report</h1>
 <div class="card">
 <h2>Selected master candidate</h2>
 <p><b>{html.escape(selected.backend)}</b> seed {selected.seed} — score {selected.score:.2f}</p>
@@ -226,6 +273,7 @@ th,td{{text-align:left;padding:8px;border-bottom:1px solid #333;vertical-align:t
 <p><code>{html.escape(str(selected.mesh_path))}</code></p>
 {sheet_html}
 </div>
+{source_table}
 <div class="card">
 <h2>Candidate ranking</h2>
 <table>
