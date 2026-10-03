@@ -1,6 +1,8 @@
 import numpy as np
 
 from threedh.matching import (
+    assign_source_groups,
+    duplicate_source_groups,
     maximum_weight_assignment,
     multiview_consistency,
     spherical_camera_distance,
@@ -80,3 +82,35 @@ def test_multiview_consistency_uses_spherical_camera_metadata():
     )
     assert metrics["distance_mode"] == "spherical"
     assert spread > collapsed
+
+
+def test_duplicate_source_groups_cluster_near_identical_inputs():
+    similarity = np.array(
+        [
+            [1.0, 0.97, 0.20],
+            [0.97, 1.0, 0.22],
+            [0.20, 0.22, 1.0],
+        ]
+    )
+    assert duplicate_source_groups(similarity) == [[0, 1], [2]]
+
+
+def test_group_assignment_allows_duplicate_sources_to_share_camera():
+    scores = np.array(
+        [
+            [0.98, 0.10, 0.05],
+            [0.97, 0.11, 0.05],
+            [0.10, 0.95, 0.05],
+        ]
+    )
+    similarity = np.array(
+        [
+            [1.0, 0.98, 0.10],
+            [0.98, 1.0, 0.12],
+            [0.10, 0.12, 1.0],
+        ]
+    )
+    assignment, groups = assign_source_groups(scores, similarity)
+    assert groups == [[0, 1], [2]]
+    assert assignment[0] == assignment[1]
+    assert assignment[2] != assignment[0]
