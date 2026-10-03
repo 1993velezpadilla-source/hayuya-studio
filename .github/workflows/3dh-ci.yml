@@ -24,3 +24,57 @@ jobs:
       - name: Unit tests
         working-directory: 3dh
         run: pytest -q
+
+  blender-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install 3DH control plane
+        working-directory: 3dh
+        run: pip install -e .
+
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender
+          blender --version
+
+      - name: Build smoke fixtures
+        working-directory: 3dh
+        run: |
+          rm -rf /tmp/3dh-blender-smoke
+          mkdir -p /tmp/3dh-blender-smoke
+          blender --background --factory-startup             --python tests/blender/make_fixture.py --             --out-dir /tmp/3dh-blender-smoke
+
+      - name: Spherical RGB depth normal render
+        working-directory: 3dh
+        run: |
+          blender --background --factory-startup             --python src/threedh/runners/blender_turntable.py --             --mesh /tmp/3dh-blender-smoke/source.glb             --out /tmp/3dh-blender-smoke/renders             --azimuth-views 4             --elevations=-20,20             --size 96             --analysis-passes
+
+      - name: PBR transfer smoke
+        working-directory: 3dh
+        run: |
+          blender --background --factory-startup             --python src/threedh/runners/blender_transfer_appearance.py --             --source /tmp/3dh-blender-smoke/source.glb             --target /tmp/3dh-blender-smoke/target.glb             --output /tmp/3dh-blender-smoke/baked.glb             --texture-dir /tmp/3dh-blender-smoke/pbr             --texture-size 128
+
+      - name: Re-import baked GLB
+        working-directory: 3dh
+        run: |
+          blender --background --factory-startup             --python src/threedh/runners/blender_turntable.py --             --mesh /tmp/3dh-blender-smoke/baked.glb             --out /tmp/3dh-blender-smoke/rerenders             --azimuth-views 4             --elevations=0             --size 64
+
+      - name: Verify Blender artifacts
+        working-directory: 3dh
+        run: python tests/blender/verify_smoke.py --root /tmp/3dh-blender-smoke
+
+      - name: Publish Blender smoke artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3dh-blender-smoke-${{ github.run_id }}
+          path: /tmp/3dh-blender-smoke
+          if-no-files-found: warn
