@@ -14,6 +14,7 @@ def evaluate_aaa_gate(
     min_geometry_score: float = 55.0,
     require_texture: bool = True,
     require_gaussian_oracle: bool = True,
+    min_multiview_consistency: float = 45.0,
     required_pbr_channels: tuple[str, ...] = (
         "base_color",
         "normal",
@@ -62,6 +63,17 @@ def evaluate_aaa_gate(
     if require_gaussian_oracle and oracle is None:
         reasons.append("Gaussian 3D oracle score missing")
 
+    source_count = int(metadata.get("visual_source_count", 1) or 1)
+    multiview = metadata.get("multiview_consistency_score")
+    if source_count > 1:
+        if multiview is None:
+            reasons.append("multi-view consistency score missing")
+        elif float(multiview) < min_multiview_consistency:
+            reasons.append(
+                f"multi-view consistency {float(multiview):.3f} "
+                f"below {min_multiview_consistency:.3f}"
+            )
+
     if require_texture and not has_surface_appearance(candidate):
         reasons.append("final asset has no preserved surface appearance")
 
@@ -77,6 +89,7 @@ def evaluate_aaa_gate(
         "visual_score": visual,
         "render_geometry_score": geometry,
         "gaussian_oracle_score": oracle,
+        "multiview_consistency_score": multiview,
         "metrics": asdict(metrics),
         "backend": candidate.backend,
         "seed": candidate.seed,
