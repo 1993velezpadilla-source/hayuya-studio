@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+from threedh.models import Candidate, MeshMetrics
+
+
+def inspect_mesh(path: Path) -> MeshMetrics:
+    import numpy as np
+    import trimesh
+
+    loaded = trimesh.load(path, process=False, force="scene")
+    meshes: list[trimesh.Trimesh] = []
+    if isinstance(loaded, trimesh.Trimesh):
+        meshes = [loaded]
+    else:
+        for geom in loaded.geometry.values():
+            if isinstance(geom, trimesh.Trimesh):
+                meshes.append(geom)
+    if not meshes:
+        return MeshMetrics(file_size_bytes=path.stat().st_size if path.exists() else 0)
+
+    mesh = trimesh.util.concatenate(meshes)
+    faces = len(mesh.faces)
+    vertices = len(mesh.vertices)
+    components = len(mesh.split(only_watertight=False)) if faces else 0
+    try:
+        degenerate = ~mesh.nondegenerate_faces()
+        degenerate_ratio = float(np.mean(degenerate)) if len(degenerate) else 0.0
+    except Exception:
+        degenerate_ratio = 0.0
+
+    extents = np.asarray(mesh.bounding_box.extents, dtype=float)
+    positive = extents[extents > 1e-9]
+    extent_ratio = float(positive.min() / positive.max()) if positive.size == 3 else 0.0
+
+    has_uv = False
+    material_count = 0
+    try:
+        uv = getattr(mesh.visual, "uv", None)
+        has_uv = uv is not None and len(uv) == vertices
+        material = getattr(mesh.visual, "material", None)
+        if material is not None:
+            material_count = 1
+    except Exception:
+        pass
+
+    return MeshMetrics(
+        vertices=vertices,
+        faces=faces,
+        components=components,
+        degenerate_ratio=degenerate_ratio,
+        watertight=bool(mesh.is_watertight),
+        has_uv=has_uv,
+        material_count=material_count,
+        extent_ratio=extent_ratio,
+        file_size_bytes=path.stat().st_size,
+    )
+
+
+def score_metrics(m: MeshMetrics, target_faces: int) -> float:
+    """Score generic mesh health without encoding any object/category assumptions."""
+    if m.vertices <= 0 or m.faces <= 0:
+        return 0.0
+
+    score = 35.0
+    density = min(1.0, math.log10(max(m.faces, 10)) / math.log10(max(target_faces, 1000)))
+    score += 25.0 * density
+
+    if m.components <= 8:
+        score += 12.0
+    elif m.components <= 32:
+        score += 6.0
+
+    score += 12.0 * max(0.0, 1.0 - min(1.0, m.degenerate_ratio * 20.0))
+    score += 8.0 * min(1.0, m.extent_ratio / 0.08)
+    score += 4.0 if m.has_uv else 0.0
+    score += 2.0 if m.watertight else 0.0
+    score += 2.0 if m.file_size_bytes > 32_000 else 0.0
+    return max(0.0, min(100.0, score))
+
+
+def evaluate(candidate: Candidate, target_faces: int) -> Candidate:
+    candidate.metrics = inspect_mesh(candidate.mesh_path)
+    candidate.score = score_metrics(candidate.metrics, target_faces)
+    if candidate.metrics.faces < 1_000:
+        candidate.warnings.append("mesh has fewer than 1k faces")
+    if candidate.metrics.degenerate_ratio > 0.02:
+        candidate.warnings.append("high degenerate-face ratio")
+    if candidate.metrics.extent_ratio < 0.015:
+        candidate.warnings.append("mesh bounding box is nearly flat")
+    return candidate
