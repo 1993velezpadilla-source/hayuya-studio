@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "3dh-engine"
+version = "0.1.0"
+description = "3DH: multi-backend image-to-3D reconstruction engine"
+requires-python = ">=3.10"
+dependencies = [
+  "pillow>=10",
+  "numpy>=1.26",
+  "trimesh>=4.4",
+]
+
+[project.optional-dependencies]
+server = ["fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.9"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+3dh = "threedh.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
