@@ -78,3 +78,15 @@ def test_geometry_stability_prefers_coherent_depth_and_normals(tmp_path):
     assert noisy_result is not None
     assert stable_result[0] > 85
     assert stable_result[0] > noisy_result[0] + 30
+
+
+def test_visual_judge_camera_plan_scales_with_quality_mode():
+    from threedh.visual import VisualJudge
+
+    q_az, q_el = VisualJudge.camera_plan("quality")
+    b_az, b_el = VisualJudge.camera_plan("balanced")
+    f_az, f_el = VisualJudge.camera_plan("fast")
+    assert q_az * len(q_el) == 48
+    assert b_az * len(b_el) == 24
+    assert f_az * len(f_el) == 12
+    assert min(q_el) < 0 < max(q_el)
