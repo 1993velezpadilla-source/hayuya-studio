@@ -1,105 +1,107 @@
-# 3DH v0.3 — image → AAA 3D engine
+# 3DH v0.4 — image → AAA 3D engine
 
 3DH is a clean engine built beside Hayuya V1. **It does not modify or import Hayuya V1 code.**
 
-The engine is deliberately generic: no nun-specific silhouette constants, no fixed human proportions, no assumption that inputs are front/side/back, and no hidden master-mesh decimation.
+No nun-specific silhouette constants, no fixed human proportions, no hard-coded front/side/back labels, and no hidden master-mesh decimation.
 
 ## Core pipeline
 
-`images -> multi-backend/multi-seed hypotheses -> mesh QA -> 24-view RGB/depth/normal judge -> rank -> TripoSF 1024 refine -> source-space restore -> PBR rebake -> re-judge -> AAA gate -> master GLB`
+`images -> mesh hypotheses -> static QA -> 24-view RGB/depth/normal QA -> TripoSplat Gaussian oracle -> rank -> TripoSF 1024 refine -> transform restore -> PBR rebake -> re-judge -> AAA gate -> master GLB`
 
-Default pinned upstreams:
+Pinned default sources:
 
-- **TripoSG** — independent image-conditioned geometry hypotheses.
-- **Microsoft TRELLIS** — single/multi-view textured GLB hypotheses.
-- **TripoSF / SparseFlex** — high-resolution 256/512/1024 reconstruction/refinement.
+- **TripoSG** — independent image-conditioned mesh hypotheses.
+- **Microsoft TRELLIS** — joint single/multi-view textured GLB hypotheses.
+- **TripoSF / SparseFlex** — 1024-class high-resolution geometry refinement.
+- **TripoSplat** — MIT Gaussian 3D prior used for clean background removal and as a low-weight independent 3D oracle.
 
-All default sources are pinned by repository + exact commit in `sources.lock.json`. The bootstrap and provenance audit fail closed on mismatched origins, commits, or missing license files. Proprietary/private leaked backends are not imported.
+The default TripoSG demo's BRIA RMBG-1.4 path is explicitly disabled/quarantined. 3DH runs TripoSG through its own clean runner using the pinned TripoSplat BiRefNet weights instead.
 
-## What v0.3 adds
+## What v0.4 adds
 
-- Full-resolution master policy: `--faces -1` by default.
+- Content-addressed crash-safe GPU resume.
 - 4096 texture target by default.
-- Real multi-seed TripoSG sampling.
-- Multi-photo TripoSG fan-out over every supplied image.
+- Full-resolution master policy (`--faces -1`).
+- Real multi-seed TripoSG.
+- TripoSG fan-out across every supplied source image.
 - TRELLIS joint multi-view lane.
-- 24-view Blender beauty renders.
-- Per-input nearest rendered-view matching.
-- Silhouette + foreground appearance scoring.
-- Additional depth/normal render passes for severe geometry-instability detection.
-- TripoSF inverse normalization: refined geometry returns to parent scale/origin.
-- GLB-preserving refinement path.
-- PBR-aware material inspection.
-- Selected-to-active rebake of base color, tangent normal, roughness and metallic.
-- PBR regression blocking: a refinement cannot become final if it loses parent channels.
-- Content-addressed checkpoints/resume for expensive GPU jobs.
-- Separate Python/CUDA environments per backend.
-- Strict automated AAA E2E gate.
+- 24-view beauty, depth and normal judging.
+- TripoSplat Gaussian oracle, up to 131,072 Gaussians per oracle lane by default.
+- Oracle is deliberately capped at **10% score weight**; it can expose hidden-volume disagreement but cannot overrule stronger mesh/photo evidence alone.
+- TripoSF inverse normalization back to source scale/origin.
+- GLB-preserving refined geometry.
+- Base color + tangent normal + roughness + metallic rebake.
+- PBR regression blocking.
+- Separate Python/CUDA executables for TripoSG, TRELLIS, TripoSF and TripoSplat.
+- Official model-weight bootstrap.
+- Strict GPU AAA E2E gate.
 
 ## Bootstrap
 
 ```bash
 cd 3dh
-python scripts/bootstrap_upstreams.py
 pip install -e .
+python scripts/bootstrap_upstreams.py
+python scripts/bootstrap_models.py
+3dh-doctor
 ```
 
-Backend runtimes may be isolated:
+The model bootstrap pulls only the declared official model repositories:
+
+- `VAST-AI/TripoSG`
+- `VAST-AI/TripoSplat`
+- `VAST-AI/TripoSF` (1024 reconstruction checkpoint)
+
+Backend runtimes can be isolated:
 
 ```bash
 export 3DH_PYTHON_TRIPOSG=/opt/3dh/triposg/bin/python
 export 3DH_PYTHON_TRELLIS=/opt/3dh/trellis/bin/python
 export 3DH_PYTHON_TRIPOSF=/opt/3dh/triposf/bin/python
+export 3DH_PYTHON_TRIPOSPLAT=/opt/3dh/triposplat/bin/python
 3dh-doctor
 ```
 
-If these variables are omitted, 3DH uses the control-plane Python executable for that backend.
-
 ## Generate
-
-Single image:
-
-```bash
-3dh object.png --out ./run-single
-```
-
-Multi-image:
 
 ```bash
 3dh front.png side.png back.png --out ./run-001 --mode quality
 ```
 
-Completed candidates and raw refinements are checkpointed under `work/state/`. Re-running the same job resumes valid stages. Use `--no-resume` only when a clean regeneration is required.
+Quality mode uses all available Gaussian-oracle views. Balanced mode uses one oracle view. Fast mode skips the Gaussian oracle. You can explicitly disable it with `--no-gaussian-oracle`.
 
-Outputs:
+Completed candidates are checkpointed under `work/state/`; repeated identical jobs resume them. Changing input bytes or the v0.4 pipeline state invalidates stale checkpoints.
 
-- `final/3dh-master.*` — selected master asset.
-- `3dh-manifest.json` — candidates, mesh/PBR metrics, visual matches, depth/normal metrics, failures and provenance.
-- `work/renders/` — 24-view beauty/depth/normal judge renders.
-- `work/state/` — content-addressed candidate checkpoints.
-- `work/*-pbr/` — rebaked PBR textures when refinement needs appearance transfer.
+## Outputs
 
-## AAA gate
+- `final/3dh-master.*` — selected full-resolution master.
+- `3dh-manifest.json` — every candidate, judge metric, oracle score and failure.
+- `work/renders/` — beauty/depth/normal turns.
+- `work/oracle/triposplat/` — independent Gaussian priors.
+- `work/state/` — crash-safe checkpoints.
+- `work/*-pbr/` — rebaked PBR maps.
 
-On a prepared CUDA machine:
+## Hard GPU gate
 
 ```bash
 python scripts/e2e_gate.py front.png side.png back.png --out ./aaa-e2e
 ```
 
-The gate fails if the final asset is broken/flat, below score thresholds, missing visual or depth/normal validation, untextured, selection-blocked, or missing required PBR channels.
+The final gate rejects broken/flat geometry, missing render validation, low visual/depth-normal scores, missing surface appearance, required PBR loss, or any selection block.
 
-A manual GitHub workflow also exists at `.github/workflows/3dh-e2e-gpu.yml`. It targets a self-hosted runner labeled `gpu` and `3dh`; it is intentionally not started automatically.
+The GitHub GPU workflow is manual and targets a self-hosted runner labeled `gpu,3dh`; it is intentionally not auto-triggered.
 
-## 3DH invariants
+## Invariants
 
 1. Hayuya V1 stays untouched.
-2. No photo-specific or subject-specific geometry constants.
-3. No automatic master-mesh decimation.
-4. Refinement must restore source transform.
-5. Parent texture/PBR quality cannot silently regress.
-6. Failed seeds/backends do not kill the whole job.
-7. Completed GPU work can resume after interruption.
-8. Every default upstream is pinned and license-audited.
-9. Multi-photo inputs are unordered observations, not hard-coded camera labels.
-10. The PR remains draft until a real CUDA AAA E2E asset passes the gate.
+2. No subject-specific geometry constants.
+3. No automatic master decimation.
+4. Source scale/origin survive refinement.
+5. Parent appearance/PBR cannot silently regress.
+6. Independent models are hypotheses, never treated as ground truth.
+7. TripoSplat oracle has a strict low score weight.
+8. Failed lanes do not kill the whole job.
+9. Completed expensive work resumes.
+10. Default sources + model origins are explicitly declared and audited.
+11. BRIA RMBG-1.4 is not part of the default 3DH runtime.
+12. PR remains draft until a real CUDA master passes the AAA gate.
