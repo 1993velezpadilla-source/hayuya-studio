@@ -1,0 +1,37 @@
+name: Hayuya Pipeline Inspector
+
+on:
+  push:
+    branches:
+      - feature/hayuya-pipeline-inspector-v1
+    paths:
+      - "tools/hayuya-pipeline-inspector/**"
+      - ".github/workflows/hayuya-pipeline-inspector.yml"
+  pull_request:
+    paths:
+      - "tools/hayuya-pipeline-inspector/**"
+      - ".github/workflows/hayuya-pipeline-inspector.yml"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/hayuya-pipeline-inspector
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: tools/hayuya-pipeline-inspector/package.json
+      - run: npm install --ignore-scripts
+      - name: Syntax check
+        run: |
+          node --check src/index.mjs
+          node --check src/recorder.mjs
+          node --check src/redact.mjs
+          node --check src/redact.test.mjs
+          node --check src/report.mjs
+      - name: Redaction tests
+        run: npm run test:redact

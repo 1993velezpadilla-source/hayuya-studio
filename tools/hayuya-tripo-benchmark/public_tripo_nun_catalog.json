@@ -1,0 +1,20 @@
+{
+  "generated_at": "2026-09-27",
+  "purpose": "Public Tripo Gallery references for legal structural/visual benchmarking. No paywall or entitlement bypass.",
+  "references": [
+    {
+      "title": "Nun wearing white habit with blue sleeves, seated",
+      "model": "v3.1-20260211",
+      "texture": "2K",
+      "pbr": true,
+      "url": "https://studio.tripo3d.ai/3d-model/nun-wearing-white-habit-with-blue-sleeves-seated-monochrome-backgroun-033b351a-816c-4532-958a-63a40c6cf4cf"
+    },
+    {
+      "title": "Nun in black habit with white collar, brown boots, cross necklace",
+      "model": "v3.1-20260211",
+      "texture": "4K",
+      "pbr": true,
+      "url": "https://studio.tripo3d.ai/3d-model/nun-in-black-habit-with-white-collar-brown-boots-cross-necklace-dd8825a2-1a1d-4408-948b-116dd7357be2"
+    }
+  ]
+}

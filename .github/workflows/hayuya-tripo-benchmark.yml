@@ -1,0 +1,114 @@
+name: Hayuya Tripo Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_path:
+        description: "Repository path to the benchmark input image"
+        required: true
+        default: "benchmark-inputs/stained-shade-reference.png"
+      preset:
+        description: "Official Tripo quality preset"
+        required: true
+        default: "h31-max"
+        type: choice
+        options:
+          - h31-max
+          - h31-max-autofix
+          - h31-ultra
+          - h31-ultra-autofix
+          - h31-smart-lowpoly
+          - h31-parts
+      seed:
+        description: "Fixed geometry seed"
+        required: true
+        default: "1337"
+      hayuya_glb:
+        description: "Optional repository path to Hayuya GLB for direct comparison"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TRIPO_API_KEY: ${{ secrets.TRIPO_API_KEY }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate authorization
+        shell: bash
+        run: |
+          if [ -z "$TRIPO_API_KEY" ]; then
+            echo "::error::TRIPO_API_KEY GitHub Actions secret is not configured."
+            echo "No generation was attempted and no credits were spent."
+            exit 3
+          fi
+
+      - name: Validate input
+        shell: bash
+        run: |
+          test -f "${{ inputs.image_path }}" || {
+            echo "::error::Input image not found: ${{ inputs.image_path }}"
+            exit 2
+          }
+
+      - name: Install runner dependency
+        run: python -m pip install --disable-pip-version-check requests
+
+      - name: Run official Tripo generation
+        run: |
+          python tools/hayuya-tripo-benchmark/run_official_api.py             --image "${{ inputs.image_path }}"             --preset "${{ inputs.preset }}"             --seed "${{ inputs.seed }}"             --out benchmark-output
+
+      - name: Audit downloaded GLB outputs
+        shell: bash
+        run: |
+          mkdir -p benchmark-audits
+          found=0
+          while IFS= read -r -d '' f; do
+            found=1
+            name="$(basename "$f" .glb)"
+            python tools/hayuya-tripo-benchmark/audit_glb.py "$f"               --json "benchmark-audits/tripo-${name}.json"               > "benchmark-audits/tripo-${name}.txt"
+          done < <(find benchmark-output -type f -iname '*.glb' -print0)
+          if [ "$found" = 0 ]; then
+            echo "::warning::No GLB output was returned by this authorized task."
+          fi
+
+      - name: Audit Hayuya baseline
+        if: ${{ inputs.hayuya_glb != '' }}
+        shell: bash
+        run: |
+          test -f "${{ inputs.hayuya_glb }}" || {
+            echo "::error::Hayuya baseline not found: ${{ inputs.hayuya_glb }}"
+            exit 2
+          }
+          python tools/hayuya-tripo-benchmark/audit_glb.py             "${{ inputs.hayuya_glb }}"             --json benchmark-audits/hayuya.json             > benchmark-audits/hayuya.txt
+
+      - name: Compare first Tripo GLB against Hayuya
+        if: ${{ inputs.hayuya_glb != '' }}
+        shell: bash
+        run: |
+          candidate="$(find benchmark-audits -type f -name 'tripo-*.json' | head -n1)"
+          if [ -n "$candidate" ]; then
+            python tools/hayuya-tripo-benchmark/compare_audits.py               benchmark-audits/hayuya.json "$candidate"               --out benchmark-audits/tripo-vs-hayuya.json               > benchmark-audits/tripo-vs-hayuya.txt
+          fi
+
+      - name: Preserve benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hayuya-tripo-${{ inputs.preset }}-${{ github.run_id }}
+          path: |
+            benchmark-output/**
+            benchmark-audits/**
+          if-no-files-found: warn
+          retention-days: 30
