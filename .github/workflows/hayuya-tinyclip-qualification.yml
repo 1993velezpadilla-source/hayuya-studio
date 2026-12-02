@@ -1,0 +1,60 @@
+name: HAYUYA TinyCLIP CPU qualification
+on:
+  push:
+    branches: [research/hayuya-rea-tripo]
+    paths: [.github/workflows/hayuya-tinyclip-qualification.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU inference runtime
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install transformers==4.51.3 huggingface-hub==0.30.2 pillow==11.2.1 numpy==2.2.5
+      - name: Acquire pinned public model
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download(repo_id='wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M', revision='78ba87575a35049b13759cca5756ca2c7683daa9', local_dir='model', allow_patterns=['*.json','*.txt','model.safetensors'])
+          PY
+      - name: Offline inference smoke on two owned reference crops
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: |
+          python - <<'PY'
+          import base64, io, sys, json, hashlib, math
+          from pathlib import Path
+          from PIL import Image
+          sys.path.insert(0,'research/rea-tripo')
+          from neural_material import load_local
+          predict=load_local(Path('model'))
+          cases=[
+              ('reptile_scales', ['scales','cloth','leather','metal'], '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAsICAoIBwsKCQoNDAsNERwSEQ8PESIZGhQcKSQrKigkJyctMkA3LTA9MCcnOEw5PUNFSElIKzZPVU5GVEBHSEX/2wBDAQwNDREPESESEiFFLicuRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUX/wAARCAAwADADASIAAhEBAxEB/8QAGgAAAgMBAQAAAAAAAAAAAAAABAUABgcDAf/EACsQAAIBAwMCBQMFAAAAAAAAAAECAwAEEQUSMSFRBhMyQWEicYEUkaGx4f/EABYBAQEBAAAAAAAAAAAAAAAAAAECA//EABkRAQEBAQEBAAAAAAAAAAAAAAABESExQf/aAAwDAQACEQMRAD8AT2NxDDdJuR5R1BEf27mhbkxswTDJIp6owoqONI41kd1jUHljivNUa1u7iT9NKr5GR0IP4zUfUjtLtlh1fT7skrG52kr0+rjBrQ89ayywsmuLJmhdlmj+tTk8itG0u4e6023mkILugLFeM1UMG1KlSqLIbZHniVzl2xjPNMZNKeawilK4ZWKsOGHY4pbp9zMIDHGfKx0Zl9R/PtTm30hrjTpnZSkgwysWwx/esrqeFlrHKHkhkkkCg4ABxV18Kz+TA9hPIxlQlkDnlfiqTLcz2t2ouE8wkYzwWHz80bNqWoh4LpUiXb6QqnPTjr3p3DGme1SuVrK89nBNIux5I1Yr2JFdCa0LHdOuJobmRYQgLru3Mudv2pnZRvPMGuJMCQ4LyNikOnyut3uZsFf4p8TEswbepIOQ7daysDnqEUkKkB0uIon5ByR/lF2Re+UrI6JGR6mIUL2xRF7DHf26zwI43gqZNuBnsR2qv2bNDK63GN0R27WPFMuzg8aP4b1IXlh5LSpJJbnaWU5yPY04zVA0y8trDUkuo0Z42GJJEUgDP91fEdXRXU5VhkHuKqVT/9k='),
+              ('insect_wing', ['chitin','cloth','wing','gold_trim'], '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAsICAoIBwsKCQoNDAsNERwSEQ8PESIZGhQcKSQrKigkJyctMkA3LTA9MCcnOEw5PUNFSElIKzZPVU5GVEBHSEX/2wBDAQwNDREPESESEiFFLicuRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUX/wAARCAAwADADASIAAhEBAxEB/8QAGgABAQEBAAMAAAAAAAAAAAAAAwIEAAEFBv/EACwQAAICAQMDAgQHAQAAAAAAAAECAxEABBIhMUFRMmEiI3GBE1JTYqGxwdH/xAAXAQADAQAAAAAAAAAAAAAAAAABAgME/8QAHhEAAgICAgMAAAAAAAAAAAAAAAECERIhMVEDMkH/2gAMAwEAAhEDEQA/APpIIowVeThUTccKXdM8kz8M5AA8DsM16oBpFgSgEov9ewwgnz9o5CksTmisnZR6RzQCPSse9cZOjmjMTsWCgGzfbNjjfHRzBqR85UT0oNze57Y87VYiLxqthTO2p1IYA0gNX3vFRKgZu7UB9MzRk73HmhnsEQPsBNKDzkoKo2GfJMNrGxbksxsnvlab5lt0BP8AGQ4/DiIJsqvGLpE2RAk/bNCjVLoashZXEYJPpUWcyJYUO4G5zdeMTUPvdYvzct9BniXbX7sD5sd9GWBCzvQHqqzm5wIyFB6Dk+cDQqPiPWmJN+M5pC0rX3yMfVCcsTVKRExPVq/vEjZSlWAALY+MORjIVQdALP8AmHPGqhfhF2BlcnTaDHSLjG8mRuCx49h2w2c7n2i6GMXAFAdBzkmInTtyRuOK9RAnZMMixaHYvrkevtk6gmBisfE1cn9Mf9wY51jYIpDTqSV7hPc+/tjbQUK2WPUsTyT5OZ4vOKXwMniz/9k=')
+          ]
+          rows=[]
+          for name,labels,encoded in cases:
+              raw=base64.b64decode(encoded)
+              image=Image.open(io.BytesIO(raw)).convert('RGB')
+              scores=predict([image],labels)[0].tolist()
+              assert len(scores)==len(labels) and all(math.isfinite(x) for x in scores)
+              rows.append(dict(case=name,sha256=hashlib.sha256(raw).hexdigest(),logits=dict(zip(labels,scores)),top_label=labels[max(range(len(scores)),key=scores.__getitem__)]))
+          with open('model/model.safetensors','rb') as f: weight_hash=hashlib.file_digest(f,'sha256').hexdigest()
+          report=dict(model='wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M',revision='78ba87575a35049b13759cca5756ca2c7683daa9',weights_sha256=weight_hash,rows=rows,scope='CPU forward-pass smoke on two resized 48px JPEG crops; not the full benchmark, not calibrated, not network-isolation certified',visualApproved=False)
+          Path('tinyclip-report.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tinyclip-qualification
+          path: tinyclip-report.json
+          retention-days: 7
