@@ -1,0 +1,42 @@
+{
+  "source_run": 46990179744,
+  "source_job": 143854731041,
+  "report": {
+    "model": "wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M",
+    "revision": "78ba87575a35049b13759cca5756ca2c7683daa9",
+    "weights_sha256": "9339ee3d736344d0ddcaa6c03edc9f89688f08caaea5401220885233da726fcc",
+    "rows": [
+      {
+        "case": "reptile_scales",
+        "sha256": "0ef5c816f7dcf278205278db5ed41b756869303e0c044b11fee69f5367455459",
+        "logits": {
+          "scales": 19.05185317993164,
+          "cloth": 18.3870906829834,
+          "leather": 17.539003372192383,
+          "metal": 18.978099822998047
+        },
+        "top_label": "scales"
+      },
+      {
+        "case": "insect_wing",
+        "sha256": "f6f947d355a2a5a7cf1bfe07d14709d6d9877da233cf091943e6283b80b3726d",
+        "logits": {
+          "chitin": 16.176101684570312,
+          "cloth": 18.239025115966797,
+          "wing": 17.32984161376953,
+          "gold_trim": 17.56456756591797
+        },
+        "top_label": "cloth"
+      }
+    ],
+    "scope": "CPU forward-pass smoke on two resized 48px JPEG crops; not the full benchmark, not calibrated, not network-isolation certified",
+    "visualApproved": false
+  },
+  "assessment": {
+    "top1_correct": 1,
+    "top1_wrong": 1,
+    "scales_margin": 0.07375335693359375,
+    "full_benchmark_run": false,
+    "production_approved": false
+  }
+}
