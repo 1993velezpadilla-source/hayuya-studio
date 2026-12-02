@@ -1,0 +1,29 @@
+{
+  "phase": 34,
+  "run_id": 46995843601,
+  "job_id": 143874903141,
+  "artifact_id": 15667479769,
+  "archive_sha256": "27b6469bfb4c5c7d5f8e7b452a220faabf6a2d051aee0fdf87b04c733ae8d8ec",
+  "glb_sha256": "e90eca7c02b751f47449a2a7ca8b1c756bb894fd62b9b3917cd304dde073c737",
+  "reference_sha256": "fcbba52acf685e0ec174475d01e53f66aa556291356d4bc7e1d6b6d30c3f09eb",
+  "model_snapshot": "5b521936b01fbe1890f6f9baed0254ab6351c04a",
+  "weights_sha256": "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee",
+  "vertices": 11623,
+  "triangles": 23144,
+  "vertex_colors": 6593,
+  "boundary_edges": 148,
+  "nonmanifold_edges": 0,
+  "components": 11,
+  "watertight": false,
+  "reported_seconds": 47.80472077899998,
+  "visualApproved": false,
+  "visual_findings": "Background plate attached to mug; handle aperture and unseen surfaces distorted. Independent multi-angle rendering of downloaded mesh.",
+  "rea": {
+    "version": "6.10.1",
+    "operation": "inspect_artifact",
+    "evidence_id": "ev_782e2fb7e65db039b4f3f0b67d54e6a3c2e309cec7a4afc424c2f5d105c55f51",
+    "scope": "Archive inventory, not geometry semantics",
+    "integrity_contradictions": 0
+  },
+  "next_experiment": "Same 128px reference and 96 grid; automatic foreground isolation before reconstruction."
+}
