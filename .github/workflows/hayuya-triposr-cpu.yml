@@ -60,6 +60,9 @@ jobs:
               with open(p,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
           Path('model-provenance.json').write_text(json.dumps(dict(model_snapshot=Path(m).name,dino_config_snapshot=Path(d).parent.name,weights_sha256=sha(Path(m)/'model.ckpt'),config_sha256=sha(Path(m)/'config.yaml'),dino_config_sha256=sha(d)),indent=2))
           PY
+      - name: Stage automatic foreground model
+        run: |
+          python -c "from rembg import new_session; new_session('u2netp',providers=['CPUExecutionProvider'])"
       - name: Generate actual colored mesh locally on CPU
         env:
           HF_HUB_OFFLINE: '1'
@@ -77,6 +80,18 @@ jobs:
           Path('reference.jpg').write_bytes(raw)
           image=Image.open('reference.jpg').convert('RGB')
           assert image.size==(128,128)
+          from rembg import new_session, remove
+          from tsr.utils import resize_foreground
+          session=new_session('u2netp',providers=['CPUExecutionProvider'])
+          rgba=remove(image,session=session).convert('RGBA')
+          alpha=np.asarray(rgba)[:,:,3]
+          assert alpha.max()>240 and alpha.min()<16 and 0.05<np.mean(alpha>128)<0.9
+          rgba.save('foreground.png')
+          rgba=resize_foreground(rgba,0.85)
+          arr=np.asarray(rgba).astype(np.float32)/255
+          rgb=arr[:,:,:3]*arr[:,:,3:4]+.5*(1-arr[:,:,3:4])
+          image=Image.fromarray(np.uint8(np.clip(rgb*255,0,255)))
+          image.save('conditioned.png')
           torch.manual_seed(42); torch.set_num_threads(2)
           start=time.monotonic()
           model=TSR.from_pretrained(Path('model-path.txt').read_text(),config_name='config.yaml',weight_name='model.ckpt').to('cpu').eval()
@@ -91,7 +106,9 @@ jobs:
           loaded=next(iter(scene.geometry.values()))
           assert loaded.visual.kind=='vertex' and len(loaded.faces)==len(mesh.faces)
           colors=np.asarray(loaded.visual.vertex_colors)
-          report=dict(reference_sha256=hashlib.sha256(raw).hexdigest(),vertices=len(loaded.vertices),triangles=len(loaded.faces),vertex_color_count=len(np.unique(colors,axis=0)),watertight=bool(loaded.is_watertight),seconds=time.monotonic()-start,visualApproved=False,scope='TripoSR CPU smoke, 128px unsegmented reference, marching cubes 96; vertex colors only, no PBR or AAA certification')
+          report=dict(reference_sha256=hashlib.sha256(raw).hexdigest(),vertices=len(loaded.vertices),triangles=len(loaded.faces),vertex_color_count=len(np.unique(colors,axis=0)),watertight=bool(loaded.is_watertight),seconds=time.monotonic()-start,visualApproved=False,scope='TripoSR CPU smoke, 128px reference with U2NetP automatic foreground segmentation and gray compositing, marching cubes 96; vertex colors only, no PBR or AAA certification')
+          counts=np.bincount(loaded.edges_unique_inverse)
+          report.update(boundary_edges=int((counts==1).sum()),nonmanifold_edges=int((counts>2).sum()),components=len(loaded.split(only_watertight=False)),foreground_sha256=hashlib.sha256(Path('foreground.png').read_bytes()).hexdigest(),conditioned_sha256=hashlib.sha256(Path('conditioned.png').read_bytes()).hexdigest())
           Path('geometry-report.json').write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
           PY
@@ -101,6 +118,8 @@ jobs:
           path: |
             mug.glb
             reference.jpg
+            foreground.png
+            conditioned.png
             geometry-report.json
             model-provenance.json
-          retention-days: 7
+          retention-days: 30
