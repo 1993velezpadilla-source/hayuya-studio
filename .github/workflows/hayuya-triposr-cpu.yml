@@ -1,0 +1,88 @@
+name: HAYUYA TripoSR CPU geometry smoke
+on:
+  push:
+    branches: [research/hayuya-rea-tripo]
+    paths: [.github/workflows/hayuya-triposr-cpu.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: VAST-AI-Research/TripoSR
+          ref: 107cefdc244c39106fa830359024f6a2f1c78871
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'numpy<2' omegaconf==2.3.0 Pillow==10.4.0 einops==0.7.0 transformers==4.35.0 huggingface-hub==0.30.2 trimesh==4.0.5 'rembg==2.0.61' onnxruntime imageio pybind11 scikit-build-core cmake ninja setuptools wheel
+          python -m pip install --no-build-isolation git+https://github.com/tatsy/torchmcubes.git@a9ac95aa329957ba646e7bb057f825f5dfa77f38
+      - name: Acquire official checkpoint and DINO config
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download, hf_hub_download
+          from pathlib import Path
+          import hashlib, json
+          m=snapshot_download('stabilityai/TripoSR',allow_patterns=['config.yaml','model.ckpt','LICENSE*','README.md'])
+          d=hf_hub_download('facebook/dino-vitb16','config.json')
+          Path('model-path.txt').write_text(m)
+          def sha(p):
+              with open(p,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          Path('model-provenance.json').write_text(json.dumps(dict(model_snapshot=Path(m).name,dino_config_snapshot=Path(d).parent.name,weights_sha256=sha(Path(m)/'model.ckpt'),config_sha256=sha(Path(m)/'config.yaml'),dino_config_sha256=sha(d)),indent=2))
+          PY
+      - name: Generate actual colored mesh locally on CPU
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: |
+          python - <<'PY'
+          import base64, sys, json, time, hashlib
+          from pathlib import Path
+          import numpy as np
+          from PIL import Image
+          import torch, trimesh
+          sys.path.insert(0,'upstream')
+          from tsr.system import TSR
+          raw=base64.b64decode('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')
+          Path('reference.jpg').write_bytes(raw)
+          image=Image.open('reference.jpg').convert('RGB')
+          assert image.size==(128,128)
+          torch.manual_seed(42); torch.set_num_threads(2)
+          start=time.monotonic()
+          model=TSR.from_pretrained(Path('model-path.txt').read_text(),config_name='config.yaml',weight_name='model.ckpt').to('cpu').eval()
+          model.renderer.set_chunk_size(4096)
+          with torch.inference_mode():
+              codes=model([image],device='cpu')
+              mesh=model.extract_mesh(codes,True,resolution=96)[0]
+          assert len(mesh.vertices)>0 and len(mesh.faces)>0 and np.isfinite(mesh.vertices).all()
+          assert mesh.visual.kind=='vertex'
+          mesh.export('mug.glb')
+          scene=trimesh.load('mug.glb',force='scene',process=False)
+          loaded=next(iter(scene.geometry.values()))
+          assert loaded.visual.kind=='vertex' and len(loaded.faces)==len(mesh.faces)
+          colors=np.asarray(loaded.visual.vertex_colors)
+          report=dict(reference_sha256=hashlib.sha256(raw).hexdigest(),vertices=len(loaded.vertices),triangles=len(loaded.faces),vertex_color_count=len(np.unique(colors,axis=0)),watertight=bool(loaded.is_watertight),seconds=time.monotonic()-start,visualApproved=False,scope='TripoSR CPU smoke, 128px unsegmented reference, marching cubes 96; vertex colors only, no PBR or AAA certification')
+          Path('geometry-report.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: triposr-cpu-geometry
+          path: |
+            mug.glb
+            reference.jpg
+            geometry-report.json
+            model-provenance.json
+          retention-days: 7
