@@ -1,0 +1,50 @@
+{
+  "phase": 32,
+  "upstream": {
+    "repository": "VAST-AI-Research/TripoSR",
+    "revision": "107cefdc244c39106fa830359024f6a2f1c78871",
+    "path": "tsr/models/isosurface.py",
+    "git_blob": "076321b81f573ab95a6c7d5328f6366e0f33c38e",
+    "local_blob_match": true
+  },
+  "rea": {
+    "version": "6.10.1",
+    "operation": "inspect_python_pyc",
+    "python_version": "3.13",
+    "pyc_sha256": "4c0acaeafafabca32b12a803271a0e9ee9566a7e8b988d4e00c6f7ba0f08dc34",
+    "evidence_id": "ev_197f4013ae0099963f40a777fcbe81fae78a2db6cef2f92fce0a6d9a025b92dc",
+    "code_objects_examined": 7,
+    "code_objects_total": 7,
+    "scope": "Static inventory of compiled public source; no disassembly or runtime execution."
+  },
+  "source_observations": {
+    "grid": "CPU-cached normalized xyz grid",
+    "surface": "torchmcubes marching_cubes at zero level",
+    "coordinate_conversion": "reverse returned axis order then divide by resolution minus one",
+    "fallback": "AttributeError triggers CPU retry"
+  },
+  "grid_cost": [
+    {
+      "resolution": 96,
+      "points": 884736,
+      "xyz_float32_bytes": 10616832
+    },
+    {
+      "resolution": 128,
+      "points": 2097152,
+      "xyz_float32_bytes": 25165824
+    },
+    {
+      "resolution": 256,
+      "points": 16777216,
+      "xyz_float32_bytes": 201326592
+    }
+  ],
+  "runtime": {
+    "run_id": 46992939588,
+    "job_id": 143864546162,
+    "status": "queued",
+    "mesh_generated": false
+  },
+  "production_approved": false
+}
