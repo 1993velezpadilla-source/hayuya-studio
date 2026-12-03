@@ -1,0 +1,39 @@
+{
+  "phase": 45,
+  "run_id": 47014003137,
+  "job_id": 143938774355,
+  "artifact_id": 15675743387,
+  "archive_sha256": "c4c2b65215b5c0a29d67c6ecd55fb54e76783e8e094a8ecb99de28bdc1590128",
+  "weights_sha256": "9339ee3d736344d0ddcaa6c03edc9f89688f08caaea5401220885233da726fcc",
+  "results": [
+    {
+      "case": "mug_control",
+      "previous": "abstain",
+      "family": "vessel_family_candidate",
+      "min_group_gap": 0.03968074917793274
+    },
+    {
+      "case": "reptile_scales",
+      "previous": "abstain",
+      "family": "abstain",
+      "min_group_gap": -0.015803754329681396
+    },
+    {
+      "case": "insect_wing",
+      "previous": "abstain",
+      "family": "abstain",
+      "min_group_gap": -0.036125361919403076
+    }
+  ],
+  "margin": 0.025,
+  "synthetic_checks": 10,
+  "rea": {
+    "version": "6.10.1",
+    "evidence_id": "ev_baf100054035a6d9b49df28a76498f3169465df8affc8766990794069866d3ac",
+    "scope": "Static Python bytecode inventory",
+    "examined": 3,
+    "total": 3
+  },
+  "scope": "Retrospective development-case analysis, not independent validation. No exact label, depth or edit authorized.",
+  "production_approved": false
+}
