@@ -1,0 +1,66 @@
+name: HAYUYA semantic structural qualification
+on:
+  push:
+    branches: [research/hayuya-rea-tripo]
+    paths: [.github/workflows/hayuya-semantic-structure.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU inference runtime
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install transformers==4.51.3 huggingface-hub==0.30.2 pillow==11.2.1 numpy==2.2.5
+      - name: Acquire pinned public model
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download(repo_id='wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M', revision='78ba87575a35049b13759cca5756ca2c7683daa9', local_dir='model', allow_patterns=['*.json','*.txt','model.safetensors'])
+          PY
+      - name: Offline semantic inference
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: |
+          python research/rea-tripo/semantic_structure.py
+          python - <<'PY'
+          import base64,io,sys,json,hashlib
+          from pathlib import Path
+          from PIL import Image,ImageOps
+          import torch,numpy as np
+          from transformers import CLIPModel,CLIPProcessor
+          sys.path.insert(0,'research/rea-tripo')
+          from semantic_structure import LABELS,TEMPLATES,decide
+          torch.set_num_threads(2)
+          model=CLIPModel.from_pretrained('model',local_files_only=True,use_safetensors=True).eval()
+          processor=CLIPProcessor.from_pretrained('model',local_files_only=True)
+          cases=[["mug_control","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"],["reptile_scales","/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAsICAoIBwsKCQoNDAsNERwSEQ8PESIZGhQcKSQrKigkJyctMkA3LTA9MCcnOEw5PUNFSElIKzZPVU5GVEBHSEX/2wBDAQwNDREPESESEiFFLicuRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUX/wAARCAAwADADASIAAhEBAxEB/8QAGgAAAgMBAQAAAAAAAAAAAAAABAUABgcDAf/EACsQAAIBAwMCBQMFAAAAAAAAAAECAwAEEQUSMSFRBhMyQWEicYEUkaGx4f/EABYBAQEBAAAAAAAAAAAAAAAAAAECA//EABkRAQEBAQEBAAAAAAAAAAAAAAABESExQf/aAAwDAQACEQMRAD8AT2NxDDdJuR5R1BEf27mhbkxswTDJIp6owoqONI41kd1jUHljivNUa1u7iT9NKr5GR0IP4zUfUjtLtlh1fT7skrG52kr0+rjBrQ89ayywsmuLJmhdlmj+tTk8itG0u4e6023mkILugLFeM1UMG1KlSqLIbZHniVzl2xjPNMZNKeawilK4ZWKsOGHY4pbp9zMIDHGfKx0Zl9R/PtTm30hrjTpnZSkgwysWwx/esrqeFlrHKHkhkkkCg4ABxV18Kz+TA9hPIxlQlkDnlfiqTLcz2t2ouE8wkYzwWHz80bNqWoh4LpUiXb6QqnPTjr3p3DGme1SuVrK89nBNIux5I1Yr2JFdCa0LHdOuJobmRYQgLru3Mudv2pnZRvPMGuJMCQ4LyNikOnyut3uZsFf4p8TEswbepIOQ7daysDnqEUkKkB0uIon5ByR/lF2Re+UrI6JGR6mIUL2xRF7DHf26zwI43gqZNuBnsR2qv2bNDK63GN0R27WPFMuzg8aP4b1IXlh5LSpJJbnaWU5yPY04zVA0y8trDUkuo0Z42GJJEUgDP91fEdXRXU5VhkHuKqVT/9k="],["insect_wing","/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAsICAoIBwsKCQoNDAsNERwSEQ8PESIZGhQcKSQrKigkJyctMkA3LTA9MCcnOEw5PUNFSElIKzZPVU5GVEBHSEX/2wBDAQwNDREPESESEiFFLicuRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUX/wAARCAAwADADASIAAhEBAxEB/8QAGgABAQEBAAMAAAAAAAAAAAAAAwIEAAEFBv/EACwQAAICAQMDAgQHAQAAAAAAAAECAxEABBIhMUFRMmEiI3GBE1JTYqGxwdH/xAAXAQADAQAAAAAAAAAAAAAAAAABAgME/8QAHhEAAgICAgMAAAAAAAAAAAAAAAECERIhMVEDMkH/2gAMAwEAAhEDEQA/APpIIowVeThUTccKXdM8kz8M5AA8DsM16oBpFgSgEov9ewwgnz9o5CksTmisnZR6RzQCPSse9cZOjmjMTsWCgGzfbNjjfHRzBqR85UT0oNze57Y87VYiLxqthTO2p1IYA0gNX3vFRKgZu7UB9MzRk73HmhnsEQPsBNKDzkoKo2GfJMNrGxbksxsnvlab5lt0BP8AGQ4/DiIJsqvGLpE2RAk/bNCjVLoashZXEYJPpUWcyJYUO4G5zdeMTUPvdYvzct9BniXbX7sD5sd9GWBCzvQHqqzm5wIyFB6Dk+cDQqPiPWmJN+M5pC0rX3yMfVCcsTVKRExPVq/vEjZSlWAALY+MORjIVQdALP8AmHPGqhfhF2BlcnTaDHSLjG8mRuCx49h2w2c7n2i6GMXAFAdBzkmInTtyRuOK9RAnZMMixaHYvrkevtk6gmBisfE1cn9Mf9wY51jYIpDTqSV7hPc+/tjbQUK2WPUsTyT5OZ4vOKXwMniz/9k="]]
+          prompts=[t.format(l) for t in TEMPLATES for l in LABELS]
+          rows=[]
+          for name,encoded in cases:
+              raw=base64.b64decode(encoded)
+              im=Image.open(io.BytesIO(raw)).convert('RGB')
+              views=[im,ImageOps.mirror(im)]
+              inputs=processor(text=prompts,images=views,return_tensors='pt',padding=True)
+              with torch.inference_mode():
+                  out=model(**inputs)
+                  scores=(out.image_embeds @ out.text_embeds.T).cpu().numpy().reshape(2,len(TEMPLATES),len(LABELS))
+              decision=decide(scores)
+              rows.append(dict(case=name,expected_recess=name=='mug_control',source_sha256=hashlib.sha256(raw).hexdigest(),size=im.size,scores=scores.tolist(),decision=decision))
+          report=dict(model_revision='78ba87575a35049b13759cca5756ca2c7683daa9',weights_sha256=hashlib.sha256(Path('model/model.safetensors').read_bytes()).hexdigest(),labels=LABELS,templates=TEMPLATES,rows=rows,scope='One full conditioned object and two negative material crops; mirrored image is not independent 3D evidence; uncalibrated cosine margins; no structural edits or generalization claims')
+          Path('semantic-report.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps([{k:v for k,v in r.items() if k!='scores'} for r in rows],indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hayuya-semantic-structure
+          path: semantic-report.json
+          retention-days: 30
