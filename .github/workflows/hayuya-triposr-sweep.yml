@@ -1,0 +1,117 @@
+name: HAYUYA TripoSR extraction sweep
+on:
+  push:
+    branches: [research/hayuya-rea-tripo]
+    paths: [.github/workflows/hayuya-triposr-sweep.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: VAST-AI-Research/TripoSR
+          ref: 107cefdc244c39106fa830359024f6a2f1c78871
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'numpy<2' omegaconf==2.3.0 Pillow==10.4.0 einops==0.7.0 transformers==4.51.3 huggingface-hub==0.30.2 tokenizers==0.21.1 trimesh==4.0.5 'rembg==2.0.61' onnxruntime imageio pybind11==2.13.6 scikit-build-core==1.1.2 cmake==3.31.6 ninja setuptools wheel
+          export CMAKE_PREFIX_PATH=$(python -c 'import torch; print(torch.utils.cmake_prefix_path)')
+          export CMAKE_BUILD_PARALLEL_LEVEL=2
+          export CMAKE_ARGS='-DCMAKE_CUDA_COMPILER=NOTFOUND'
+          python -m pip install --no-build-isolation git+https://github.com/tatsy/torchmcubes.git@a9ac95aa329957ba646e7bb057f825f5dfa77f38
+          python -m pip check
+          python -c 'import torch, torchmcubes, transformers; print(torch.__version__, transformers.__version__)'
+      - name: Validate native CPU surface extractor
+        run: |
+          python - <<'PY'
+          import torch, torchmcubes
+          axis=torch.linspace(-1,1,24)
+          x,y,z=torch.meshgrid(axis,axis,axis,indexing='ij')
+          field=(x*x+y*y+z*z-.4).contiguous()
+          v,f=torchmcubes.marching_cubes(field,0.)
+          assert v.ndim==2 and f.ndim==2 and v.shape[1]==f.shape[1]==3
+          assert len(v)>0 and len(f)>0 and torch.isfinite(v).all()
+          assert int(f.min())>=0 and int(f.max())<len(v)
+          print('CPU native marching cubes PASS',len(v),len(f))
+          PY
+      - name: Acquire official checkpoint and DINO config
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download, hf_hub_download
+          from pathlib import Path
+          import hashlib, json
+          m=snapshot_download('stabilityai/TripoSR',revision='5b521936b01fbe1890f6f9baed0254ab6351c04a',allow_patterns=['config.yaml','model.ckpt','LICENSE*','README.md'])
+          d=hf_hub_download('facebook/dino-vitb16','config.json',revision='f205d5d8e640a89a2b8ef0369670dfc37cc07fc2')
+          Path('model-path.txt').write_text(m)
+          def sha(p):
+              with open(p,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          Path('model-provenance.json').write_text(json.dumps(dict(model_snapshot=Path(m).name,dino_config_snapshot=Path(d).parent.name,weights_sha256=sha(Path(m)/'model.ckpt'),config_sha256=sha(Path(m)/'config.yaml'),dino_config_sha256=sha(d)),indent=2))
+          PY
+      - name: Generate actual colored mesh locally on CPU
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: |
+          python - <<'PY'
+          import base64, sys, json, time, hashlib
+          from pathlib import Path
+          import numpy as np
+          from PIL import Image
+          import torch, trimesh
+          sys.path.insert(0,'upstream')
+          from tsr.system import TSR
+          raw=base64.b64decode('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')
+          assert hashlib.sha256(raw).hexdigest()=='befeabda43d5b3bccbc5c32319dd1df93a2628b14eb08419a93892fc4d5810bf'
+          Path('reference.webp').write_bytes(raw)
+          image=Image.open('reference.webp').convert('RGB')
+          assert image.size==(512,512)
+          image.save('conditioned.png')
+          torch.manual_seed(42); torch.set_num_threads(2)
+          start=time.monotonic()
+          model=TSR.from_pretrained(Path('model-path.txt').read_text(),config_name='config.yaml',weight_name='model.ckpt').to('cpu').eval()
+          model.renderer.set_chunk_size(4096)
+          with torch.inference_mode():
+              codes=model([image],device='cpu')
+          assert json.loads(Path('model-provenance.json').read_text())['weights_sha256']=='429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee'
+          rows=[]
+          for resolution,threshold in [(96,25.0),(96,15.0),(96,35.0),(128,25.0)]:
+              t=time.monotonic()
+              with torch.inference_mode():
+                  mesh=model.extract_mesh(codes,True,resolution=resolution,threshold=threshold)[0]
+              assert len(mesh.vertices)>0 and len(mesh.faces)>0 and np.isfinite(mesh.vertices).all()
+              assert mesh.visual.kind=='vertex'
+              path=Path(f'mug-r{resolution}-t{int(threshold)}.glb')
+              mesh.export(path)
+              scene=trimesh.load(path,force='scene',process=False)
+              loaded=next(iter(scene.geometry.values()))
+              assert loaded.visual.kind=='vertex' and len(loaded.faces)==len(mesh.faces)
+              counts=np.bincount(loaded.edges_unique_inverse)
+              comps=trimesh.graph.connected_components(loaded.face_adjacency,nodes=np.arange(len(loaded.faces)))
+              rows.append(dict(resolution=resolution,threshold=threshold,vertices=len(loaded.vertices),triangles=len(loaded.faces),boundary_edges=int((counts==1).sum()),nonmanifold_edges=int((counts>2).sum()),components=len(comps),watertight=bool(loaded.is_watertight),vertex_color_count=len(np.unique(loaded.visual.vertex_colors,axis=0)),seconds=time.monotonic()-t,glb_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+          report=dict(reference_sha256=hashlib.sha256(raw).hexdigest(),variants=rows,total_seconds=time.monotonic()-start,visualApproved=False,scope='same image and neural representation; vary extraction resolution or density threshold separately; no PBR')
+          Path('geometry-report.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: triposr-extraction-sweep
+          path: |
+            mug-r*.glb
+            reference.webp
+            conditioned.png
+            geometry-report.json
+            model-provenance.json
+          retention-days: 30
