@@ -1,0 +1,103 @@
+name: Authorized Tripo tree export
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: Existing authorized Tripo task ID (leave empty to generate)
+        required: false
+        type: string
+      generate_tree:
+        description: Explicitly authorize one new generation (may spend Tripo credits)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download authorized GLB and validate structure
+        env:
+          TRIPO_API_KEY: ${{ secrets.TRIPO_API_KEY }}
+          TASK_ID: ${{ inputs.task_id }}
+          GENERATE_TREE: ${{ inputs.generate_tree }}
+        run: |
+          python3 - <<'PY'
+          import os, json, time, urllib.request, urllib.error, urllib.parse, pathlib, struct, hashlib, re
+          key=os.environ.get("TRIPO_API_KEY","")
+          task=os.environ.get("TASK_ID","").strip()
+          generate=os.environ.get("GENERATE_TREE","").lower()=="true"
+          if not key:
+              raise SystemExit("Missing TRIPO_API_KEY repository secret.")
+          if bool(task)==generate:
+              raise SystemExit("Choose exactly one: an existing task or explicit generation.")
+          base="https://openapi.tripo3d.ai/v3"
+          def api(path,payload=None):
+              request=urllib.request.Request(base+path,data=None if payload is None else json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(request,timeout=30) as response:
+                      result=json.load(response)
+              except urllib.error.HTTPError as e:
+                  raise SystemExit("Tripo API HTTP "+str(e.code)) from None
+              if result.get("code")!=0:
+                  raise SystemExit("Tripo API returned nonzero code.")
+              return result["data"]
+          if generate:
+              task=api("/generation/text-to-model",{"prompt":"Single full stylized mature oak tree for a cozy fantasy forest dungeon game, lush dense green canopy, organic roots, textured bark, isolated, no ground plane or scenery","model":"v3.1-20260211"})["task_id"]
+          if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",task):
+              raise SystemExit("Invalid task ID")
+          for _ in range(120):
+              result=api("/tasks/"+urllib.parse.quote(task,safe=""))
+              status=result.get("status")
+              print("Task status:",status,flush=True)
+              if status=="success":
+                  break
+              if status not in ("queued","running"):
+                  raise SystemExit("Task did not succeed")
+              time.sleep(5)
+          else:
+              raise SystemExit("Task polling timeout; use existing task ID on retry.")
+          url=result["output"]["model_url"]
+          if urllib.parse.urlparse(url).scheme!="https":
+              raise SystemExit("Expected HTTPS model URL")
+          # No API key sent to file host; do not print signed URL.
+          try:
+              with urllib.request.urlopen(url,timeout=90) as response:
+                  data=response.read(250*1024*1024+1)
+          except Exception:
+              raise SystemExit("Model download failed; query the task again.") from None
+          if len(data)>250*1024*1024 or len(data)<20:
+              raise SystemExit("Invalid GLB size")
+          if struct.unpack_from("<III",data)!=(0x46546c67,2,len(data)):
+              raise SystemExit("Invalid GLB 2.0 header")
+          offset=12
+          chunks=[]
+          while offset<len(data):
+              if offset+8>len(data):
+                  raise SystemExit("Truncated chunk")
+              length,kind=struct.unpack_from("<I4s",data,offset)
+              offset+=8
+              if length%4 or offset+length>len(data):
+                  raise SystemExit("Invalid chunk length")
+              chunks.append((kind,data[offset:offset+length]))
+              offset+=length
+          if not chunks or chunks[0][0]!=b"JSON":
+              raise SystemExit("Missing GLB JSON")
+          doc=json.loads(chunks[0][1])
+          if not doc.get("meshes"):
+              raise SystemExit("No mesh in GLB")
+          p=pathlib.Path("evidence")
+          p.mkdir(exist_ok=True)
+          (p/"tree-candidate.glb").write_bytes(data)
+          report={"task_id":task,"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest(),"meshes":len(doc.get("meshes",[])),"materials":len(doc.get("materials",[])),"textures":len(doc.get("textures",[])),"commercial_license":"not verified; review before game integration"}
+          (p/"manifest.json").write_text(json.dumps(report,indent=2))
+          print("GLB structural validation PASS")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: authorized-tripo-tree
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
