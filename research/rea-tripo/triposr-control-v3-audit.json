@@ -1,0 +1,51 @@
+{
+  "phase": 37,
+  "run_id": 47001277311,
+  "job_id": 143894287131,
+  "artifact_id": 15670232002,
+  "archive_sha256": "26280f623cd04ba3cda4d17f591d6dcb6112058cde1063e3133653969868ff27",
+  "glb_sha256": "27bfdbf66386d7d4b7424cfef6ecc4150667ec14effa58f0118b1decb2b21d2a",
+  "reference_sha256": "befeabda43d5b3bccbc5c32319dd1df93a2628b14eb08419a93892fc4d5810bf",
+  "weights_sha256": "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee",
+  "vertices": 11605,
+  "triangles": 23116,
+  "vertex_colors": 5049,
+  "boundary_edges": 186,
+  "nonmanifold_edges": 0,
+  "components": 1,
+  "watertight": false,
+  "reported_seconds": 38.749529972000005,
+  "visualApproved": false,
+  "visual_findings": "Recognizable handle aperture and body; top cavity remains distorted and vertex colors show gray streaks.",
+  "rea": {
+    "version": "6.10.1",
+    "evidence_id": "ev_492ff6d6a51b9f4a94c65d58634437c8784a460f4a538a7f112243f5d293e5f7",
+    "scope": "Static ZIP inventory",
+    "coverage": {
+      "examined": 17,
+      "total": 17
+    }
+  },
+  "next_experiment": {
+    "commit": "5e0b2eea081c76776310f3baf2a81572a334fd85",
+    "variants": [
+      [
+        96,
+        25
+      ],
+      [
+        96,
+        15
+      ],
+      [
+        96,
+        35
+      ],
+      [
+        128,
+        25
+      ]
+    ],
+    "scope": "Fixed reference and weights; extraction parameter sweep."
+  }
+}
