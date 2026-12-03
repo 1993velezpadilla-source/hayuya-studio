@@ -1,0 +1,36 @@
+{
+  "phase": 36,
+  "run_id": 46999462424,
+  "job_id": 143887794924,
+  "artifact_id": 15668093604,
+  "archive_sha256": "71fedb2d578668416f22fe990bf43f94afe25476727edfb5653878e0e8f97fc3",
+  "glb_sha256": "3ec9663a3f476297e4d79988b3055593412496cc6b41abe1290526d07be8a673",
+  "reference_sha256": "fcbba52acf685e0ec174475d01e53f66aa556291356d4bc7e1d6b6d30c3f09eb",
+  "weights_sha256": "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee",
+  "vertices": 10827,
+  "triangles": 21596,
+  "vertex_colors": 3631,
+  "boundary_edges": 100,
+  "nonmanifold_edges": 0,
+  "components": 2,
+  "watertight": false,
+  "reported_seconds": 35.458034526999995,
+  "visualApproved": false,
+  "visual_findings": "Five-angle render shows front silhouette recognizable but thick distorted back and obstructed handle aperture; rejected.",
+  "rea": {
+    "version": "6.10.1",
+    "evidence_id": "ev_36ba6ad6eaa2cd1c194a947d462e2ebd70cd3a0cd0f0d3e684bc3fdeb0d6cd9a",
+    "scope": "Static ZIP inventory, not mesh semantic analysis",
+    "coverage": {
+      "examined": 20,
+      "total": 20
+    }
+  },
+  "next_experiment": {
+    "commit": "b7ccae500f041b2d31ff392e8d953e6a00473bff",
+    "input": "512px manually seeded foreground control WebP quality 65",
+    "sha256": "befeabda43d5b3bccbc5c32319dd1df93a2628b14eb08419a93892fc4d5810bf",
+    "grid": 96,
+    "scope": "Changes image preparation and size together, not isolated resolution test"
+  }
+}
