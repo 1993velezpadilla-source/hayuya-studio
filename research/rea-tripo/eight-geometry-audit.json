@@ -1,0 +1,97 @@
+{
+  "phase": 48,
+  "run": 47017708178,
+  "artifact": 15676763954,
+  "archive_sha256": "ea555e80d82916f0de26025b95d33c5fceb2182f76c85e2920560b8a51412897",
+  "rea": {
+    "archive_evidence": "ev_7387455f2f6aedc2436083e750fd06faa375edf8a574fdb9f109979a3439b2b9",
+    "observations": 122,
+    "integrity_contradictions": 0,
+    "module_evidence": "ev_2e45ef624bbc77f9cb1921c8b5ff5aa1e80a482736a063f5f173ee4b00b0bc90",
+    "code_objects": 3,
+    "scope": "static inventory"
+  },
+  "results": [
+    {
+      "case": "bicycle",
+      "triangles": 9436,
+      "watertight": false,
+      "components": 1,
+      "contrast_loss": 0.0577164366,
+      "visual": "filled wheels and frame openings",
+      "visualApproved": false
+    },
+    {
+      "case": "boot",
+      "triangles": 13538,
+      "watertight": true,
+      "components": 2,
+      "contrast_loss": 0.0666054203,
+      "visual": "recognizable front, distorted back",
+      "visualApproved": false
+    },
+    {
+      "case": "mug",
+      "triangles": 8914,
+      "watertight": true,
+      "components": 2,
+      "contrast_loss": 0.604859335,
+      "visual": "flattened body and missing handle opening",
+      "visualApproved": false
+    },
+    {
+      "case": "mask",
+      "triangles": 13036,
+      "watertight": true,
+      "components": 1,
+      "contrast_loss": 0.0396335764,
+      "visual": "flattened ornamental geometry",
+      "visualApproved": false
+    },
+    {
+      "case": "insect",
+      "triangles": 9100,
+      "watertight": true,
+      "components": 1,
+      "contrast_loss": 0.5788876277,
+      "visual": "arms lost during segmentation",
+      "visualApproved": false
+    },
+    {
+      "case": "fox",
+      "triangles": 9296,
+      "watertight": true,
+      "components": 1,
+      "contrast_loss": 0.1031571219,
+      "visual": "one arm lost and distorted rear",
+      "visualApproved": false
+    },
+    {
+      "case": "robot",
+      "triangles": 4360,
+      "watertight": true,
+      "components": 1,
+      "contrast_loss": 0.1561604585,
+      "visual": "arms lost and thin body",
+      "visualApproved": false
+    },
+    {
+      "case": "reptile",
+      "triangles": 5758,
+      "watertight": true,
+      "components": 1,
+      "contrast_loss": 0.1562726613,
+      "visual": "thin body and degraded appendages",
+      "visualApproved": false
+    }
+  ],
+  "foreground_audit": {
+    "commit": "6a48cf1fec485bd3963bbefb2884c3f9711d800c",
+    "synthetic_checks": 5,
+    "review_required": 8,
+    "scope": "contrast proxy, not ground truth; shadows can cause false positives; not yet integrated into CI"
+  },
+  "total_triangles": 73438,
+  "production_approved": false,
+  "next": "Higher resolution individual references, alternate segmentation and silhouette preservation before geometry comparisons."
+}
