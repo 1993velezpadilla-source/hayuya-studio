@@ -1,0 +1,35 @@
+{
+  "phase": 47,
+  "run_id": 47015837983,
+  "artifact_id": 15677145634,
+  "archive_sha256": "7a7c10b5ac4335828be7d4f66c5e748a0527c579a53a97b42b9c02c6d52e4a6f",
+  "rea": {
+    "operation": "inspect_artifact",
+    "evidence_id": "ev_aff7cf0ba1eb45f0bedbbcea69257949500deef31ad6f2b5b07db593d0b7b395",
+    "observations_examined": 5,
+    "total": 5,
+    "scope": "static ZIP inventory"
+  },
+  "results": {
+    "vessel": [
+      "mug"
+    ],
+    "other": [
+      "bicycle",
+      "mask",
+      "insect",
+      "fox",
+      "robot"
+    ],
+    "abstain": [
+      "boot",
+      "reptile"
+    ],
+    "false_vessel_proposals": 0,
+    "negative_cases": 7,
+    "automatic_edits": 0
+  },
+  "scope": "96px compressed development references; one positive; not independent calibration or generic cavity recognition",
+  "next_geometry_commit": "4b61623c159de83bf7133382973702edd75d2d99",
+  "production_approved": false
+}
