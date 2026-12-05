@@ -1,4 +1,4 @@
-name: APEX Prism EQ Audit 139 phase latency impulse
+name: APEX Prism EQ Audit 140 dynamic EQ
 on:
   push:
     branches: [lab/apex-prism-eq-reference-20261204]
@@ -88,66 +88,94 @@ jobs:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
-              mode_candidates={}
+              dyn_schema={}
               for name,p in fx.parameters.items():
-                  if any(k in name.lower() for k in ("mode","phase","resolution")) and not name.startswith("band_"):
-                      opts=[str(v) for v in (p.valid_values or [])]
-                      mode_candidates[name]={"options":opts,"current":value(name)}
-              status["mode_candidates"]=mode_candidates
+                  if name.startswith("band_1_") and any(k in name for k in ("dynam","threshold","attack","release","range","sidechain","spectral")):
+                      dyn_schema[name]={"value":value(name),"options":[str(v) for v in (p.valid_values or [])][:100],"min":str(getattr(p,"min_value",None)),"max":str(getattr(p,"max_value",None))}
+              status["dynamic_schema"]=dyn_schema
+              print("DYNAMIC_SCHEMA",json.dumps(dyn_schema),flush=True)
               save()
-              mode_names=[n for n,p in mode_candidates.items() if any("zero latency" in s.lower() for s in p["options"]) and any("linear phase" in s.lower() for s in p["options"])]
-              if len(mode_names)!=1: raise RuntimeError("Cannot identify unique processing mode from native schema")
-              mode_name=mode_names[0]
-              modes=mode_candidates[mode_name]["options"]
-              status["mode_parameter"]=mode_name
-              status["mode_options"]=modes
+              def find_one(required,excluded=()):
+                  matches=[n for n in dyn_schema if all(k in n for k in required) and not any(k in n for k in excluded)]
+                  if len(matches)!=1: raise RuntimeError("Ambiguous parameter "+str(required)+": "+str(matches))
+                  return matches[0]
+              range_name=find_one(("range",),("threshold","spectral"))
+              threshold_name=find_one(("threshold",),("auto","mode","spectral","enabled"))
+              status["dynamic_range_parameter"]=range_name
+              status["threshold_parameter"]=threshold_name
+              for name,desc in dyn_schema.items():
+                  if "threshold" in name and name!=threshold_name:
+                      choices=desc["options"]
+                      manual=[v for v in choices if "manual" in v.lower() or v.lower() in ("off","disabled","false")]
+                      if len(manual)==1: set_param(name,manual[0])
+                      elif "auto" in name: set_param(name,False)
+              set_param("band_1_gain",0.0)
+              set_param("band_1_dynamics_enabled",True)
+              set_param("band_1_spectral_enabled",False)
+              status["threshold_readback"]=set_param(threshold_name,-24.0)
+              status["range_readback"]=set_param(range_name,-6.0)
               status["measurements"]=[]
-              status["latency_scope"]="Host-returned PCM timing; host may compensate plugin latency. Peak offset is not necessarily reported VST3 latency."
+              status["timing"]=[]
               save()
-              def impulse(sr,buf):
-                  n=sr*4
-                  at=sr
-                  x=np.zeros((2,n),dtype=np.float32)
-                  x[:,at]=0.1
+              def tone(sr,levels,seconds=2):
+                  n=int(sr*seconds)
+                  t=np.arange(n*len(levels),dtype=np.float64)/sr
+                  amp=np.repeat(10**(np.asarray(levels,dtype=np.float64)/20),n)
+                  return np.ascontiguousarray(np.tile((amp*np.sin(2*np.pi*1000*t)).astype(np.float32),(2,1)))
+              def process(x,sr,buf):
                   y=np.asarray(fx(x,sr,buffer_size=buf,reset=True))
-                  if y.ndim!=2 or y.shape[0]!=2 or not np.isfinite(y).all(): raise RuntimeError("Invalid impulse output")
-                  h=y[0].astype(np.float64)/float(x[0,at])
-                  pk=int(np.argmax(np.abs(h)))
-                  peak=float(abs(h[pk]))
-                  if peak<1e-8: raise RuntimeError("Silent impulse response")
-                  energy=float(np.dot(h,h))
-                  nz=np.flatnonzero(np.abs(h)>peak*1e-6)
-                  radius=min(2048,pk,len(h)-pk-1)
-                  left=h[pk-radius:pk]
-                  right=h[pk+1:pk+1+radius][::-1]
-                  sym=float(np.linalg.norm(left-right)/max(np.linalg.norm(np.concatenate((left,right))),1e-20))
-                  response={}
-                  idx=np.arange(len(h),dtype=np.float64)-at
-                  for hz in (125,250,500,1000,2000,4000,8000):
-                      z=np.dot(h,np.exp(-2j*np.pi*hz*idx/sr))
-                      response[str(hz)]={"gain_db":float(20*np.log10(max(abs(z),1e-20))),"phase_deg":float(np.angle(z,deg=True)),"peak_aligned_phase_deg":float(np.angle(z*np.exp(2j*np.pi*hz*(pk-at)/sr),deg=True))}
-                  return {"input_samples":n,"output_samples":len(h),"input_impulse_index":at,"peak_index":pk,"peak_offset_samples":pk-at,"peak_offset_ms":(pk-at)*1000/sr,"first_above_minus120db_relative_peak":int(nz[0])-at,"last_above_minus120db_relative_peak":int(nz[-1])-at,"peak":peak,"energy":energy,"pre_peak_energy_fraction":float(np.dot(h[:pk],h[:pk])/energy),"symmetry_relative_error":sym,"channel_delta_max":float(np.max(np.abs(y[0]-y[1]))),"response":response,"impulse_excerpt":{"first_index_relative_to_input":pk-radius-at,"samples":h[pk-radius:pk+radius+1].tolist()}}
-              for mode in modes:
-                  set_param(mode_name,mode)
-                  for sr in (44100,48000):
-                      for buf in (64,256):
-                          for shape,gain in (("Bell",0.0),("Bell",6.0),("All Pass",0.0)):
-                              set_param("band_1_shape",shape)
-                              set_param("band_1_gain",gain)
-                              m=impulse(sr,buf)
-                              m.update(mode=mode,mode_readback=value(mode_name),sample_rate=sr,buffer_size=buf,shape=shape,gain_db=gain)
-                              actual=m["response"]["1000"]["gain_db"]
-                              m["amplitude_check"]=abs(actual-gain)<0.75
+                  if y.shape!=x.shape or not np.isfinite(y).all(): raise RuntimeError("Invalid PCM")
+                  return y
+              def gain(x,y,start,end):
+                  a=x[0,start:end].astype(np.float64)
+                  b=y[0,start:end].astype(np.float64)
+                  return float(20*np.log10(max(np.linalg.norm(b),1e-20)/max(np.linalg.norm(a),1e-20)))
+              for sr in (44100,48000):
+                  for buf in (64,256):
+                      for dr in (-6.0,6.0):
+                          set_param(range_name,dr)
+                          for threshold in (-36.0,-24.0,-12.0):
+                              set_param(threshold_name,threshold)
+                              levels=(-48,-36,-24,-12,-6)
+                              x=tone(sr,levels)
+                              y=process(x,sr,buf)
+                              gains={str(l):gain(x,y,int((i*2+1.5)*sr),(i+1)*2*sr) for i,l in enumerate(levels)}
+                              m={"sample_rate":sr,"buffer_size":buf,"range_db":dr,"range_readback":value(range_name),"threshold_db":threshold,"threshold_readback":value(threshold_name),"gain_db":gains,"channel_delta_max":float(np.max(np.abs(y[0]-y[1])))}
                               status["measurements"].append(m)
                               save()
-                              summary={k:v for k,v in m.items() if k!="impulse_excerpt"}
-                              print("IMPULSE_PROBE",json.dumps(summary),flush=True)
-              checks=[m["amplitude_check"] for m in status["measurements"]]
+                              print("DYNAMIC_PROBE",json.dumps(m),flush=True)
+                      set_param(range_name,-6.0)
+                      set_param(threshold_name,-24.0)
+                      x=tone(sr,(-48,-6,-48),seconds=3)
+                      y=process(x,sr,buf)
+                      w=round(sr*.01)
+                      curve=[]
+                      for s in range(0,x.shape[1]-w+1,w):
+                          curve.append({"ms":1000*(s+w/2)/sr,"gain_db":gain(x,y,s,s+w)})
+                      low=gain(x,y,int(2.5*sr),3*sr)
+                      high=gain(x,y,int(5.5*sr),6*sr)
+                      end=gain(x,y,int(8.5*sr),9*sr)
+                      def crossing(start_ms,from_db,to_db,fraction):
+                          target=from_db+(to_db-from_db)*fraction
+                          for p in curve:
+                              if p["ms"]>=start_ms and p["ms"]<start_ms+3000 and ((p["gain_db"]<=target) if to_db<from_db else (p["gain_db"]>=target)):
+                                  return p["ms"]-start_ms
+                          return None
+                      m={"sample_rate":sr,"buffer_size":buf,"low_gain_db":low,"high_gain_db":high,"recovered_gain_db":end,"attack_63pct_ms":crossing(3000,low,high,.632),"attack_90pct_ms":crossing(3000,low,high,.9),"release_63pct_ms":crossing(6000,high,end,.632),"release_90pct_ms":crossing(6000,high,end,.9),"curve_window_ms":1000*w/sr,"curve":curve}
+                      status["timing"].append(m)
+                      save()
+                      print("ENVELOPE_PROBE",json.dumps({k:v for k,v in m.items() if k!="curve"}),flush=True)
+              checks=[]
+              for m in status["measurements"]:
+                  if m["threshold_db"]==-24:
+                      a=m["gain_db"]["-48"]
+                      b=m["gain_db"]["-6"]
+                      checks.append(abs(a)<1.5 and (b-a)*np.sign(m["range_db"])>1.5 and abs(b)<=abs(m["range_db"])+1)
               status["checks"]={"passed":sum(checks),"total":len(checks)}
-              status["audio_processing_status"]="impulse_matrix_verified" if checks and all(checks) else "impulse_matrix_unexpected_response"
+              status["audio_processing_status"]="dynamic_level_response_verified" if checks and all(checks) else "dynamic_level_response_unexpected"
               save()
-              if not checks or not all(checks): raise RuntimeError("Impulse amplitude checks failed")
-              print("IMPULSE_MATRIX_VERIFIED",len(checks),flush=True)
+              if not checks or not all(checks): raise RuntimeError("Dynamic level response checks not satisfied")
+              print("DYNAMIC_MATRIX_VERIFIED",len(status["measurements"]),len(status["timing"]),len(checks),flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -167,6 +195,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prism-audit139-impulse-evidence
+          name: prism-audit140-dynamics-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
