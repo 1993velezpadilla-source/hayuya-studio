@@ -1,0 +1,143 @@
+name: APEX Prism EQ Audit 145.1 native mailbox
+on:
+  push:
+    branches: [lab/apex-prism-eq-reference-20261204]
+    paths: ['.github/workflows/apex-prism-native-mailbox-145-1.yml']
+permissions:
+  contents: read
+jobs:
+  native-fir:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile native FIR and independent hybrid prototype
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $d=Join-Path $env:RUNNER_TEMP 'prism-fir'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $base='https://raw.githubusercontent.com/1993velezpadilla-source/apex/cda3cad789787111839a4c790a7fd90d0e9a93cd/My%20DAW/DAW_Core/Source/ParametricEQCore/'
+          foreach($n in @('ParametricEQEngine.h','ParametricEQBiquad.h','ParametricEQTypes.h','ParametricEQLinearPhase.h','ParametricEQResponseCore.h','ParametricEQCompactFIR.h','ParametricEQCompactFIRMailbox.h')) {
+            Invoke-WebRequest -Uri ($base+$n) -OutFile (Join-Path $d $n)
+          }
+          @'
+          #include "ParametricEQCompactFIRMailbox.h"
+          #include <chrono>
+          #include <vector>
+          #include <memory>
+          #include <random>
+          #include <iostream>
+          #include <iomanip>
+          #include <algorithm>
+          #include <cstdlib>
+          #include <new>
+          #include <atomic>
+          #include <thread>
+          using namespace APEX::ParametricEQ;
+          using C=std::complex<double>;
+          using Clock=std::chrono::steady_clock;
+          static thread_local bool watched=false;
+          static thread_local size_t allocations=0,deallocations=0;
+          void* operator new(size_t n){if(watched)++allocations;if(void* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
+          void* operator new[](size_t n){return ::operator new(n);}
+          void operator delete(void* p) noexcept{if(p&&watched)++deallocations;std::free(p);}
+          void operator delete[](void* p) noexcept{::operator delete(p);}
+          void operator delete(void* p,size_t) noexcept{::operator delete(p);}
+          void operator delete[](void* p,size_t) noexcept{::operator delete(p);}
+          template<int P> bool test(int sr,const std::array<std::unique_ptr<LinearPhaseKernels>,3>& kernels){
+           using Mailbox=CompactFirMailbox<P>;
+           constexpr int G=12,B=128,blocks=512,fade=2048;
+           auto mailbox=std::make_unique<Mailbox>();
+           // Deterministically saturate all three slots, hold two live reader leases.
+           bool ownership=mailbox->publish(*kernels[0],100)&&mailbox->publish(*kernels[1],101)&&mailbox->publish(*kernels[2],102);
+           auto first=mailbox->acquire(),second=mailbox->acquire();
+           ownership&=first&&second&&first.generation==100&&second.generation==101;
+           ownership&=!mailbox->publish(*kernels[0],103);
+           mailbox->release(first);
+           ownership&=mailbox->publish(*kernels[0],103);
+           auto third=mailbox->acquire();ownership&=third&&third.generation==102;
+           auto fourth=mailbox->acquire();ownership&=fourth&&fourth.generation==103;
+           ownership&=!mailbox->acquire()&&!mailbox->publish(*kernels[1],104);
+           mailbox->release(second);mailbox->release(third);mailbox->release(fourth);
+           if(!ownership||!mailbox->publish(*kernels[0],0))return false;
+           auto currentLease=mailbox->acquire();typename Mailbox::Lease nextLease{};
+           if(!currentLease)return false;
+           std::array<std::unique_ptr<CompactFirState<P>>,2> state;
+           std::array<std::unique_ptr<LinearPhaseConvolverChannel>,2> direct;
+           for(int i=0;i<2;++i){state[i]=std::make_unique<CompactFirState<P>>();direct[i]=std::make_unique<LinearPhaseConvolverChannel>();direct[i]->reset();}
+           state[0]->bind(currentLease.matrix->ll);
+           std::atomic<int> completed{0};std::atomic<bool> stop{false},failed{false};
+           std::thread worker([&]{try{for(int g=1;g<=G;++g){
+            while(completed.load(std::memory_order_acquire)<8*g&&!stop.load(std::memory_order_acquire))std::this_thread::yield();
+            if(stop.load(std::memory_order_acquire))return;
+            if(g%3==0)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            while(!stop.load(std::memory_order_acquire)){if(mailbox->publish(*kernels[g%3],g))break;std::this_thread::yield();}
+           }}catch(...){failed.store(true,std::memory_order_release);}});
+           std::mt19937 rng(42);std::uniform_real_distribution<float> u(-.2f,.2f);
+           std::array<float,B> in{},a{},b{},nextA{},nextB{};
+           int current=0,next=-1,active=0,mix=0,adoptions=0,misses=0,transitions=0;
+           bool ordered=true,finite=true;
+           double error=0,maxCallback=0,maxAdopt=0;size_t count=0;allocations=deallocations=0;
+           for(int block=0;block<blocks;++block){
+            for(auto& v:in)v=block<blocks-40?u(rng):0;
+            a=in;b=in;nextA=in;nextB=in;
+            int oldGen=current,oldState=active,adopted=-1,fadeStart=mix,other=1-active;
+            auto begin=Clock::now();watched=true;
+            if(next<0&&current<G){
+             auto t=Clock::now();
+             nextLease=mailbox->acquire();
+             if(nextLease){
+              ordered&=nextLease.generation==static_cast<std::uint64_t>(current+1);
+              next=static_cast<int>(nextLease.generation);adopted=next;mix=0;fadeStart=0;
+              state[other]->bind(nextLease.matrix->ll);++adoptions;
+              maxAdopt=std::max(maxAdopt,std::chrono::duration<double,std::micro>(Clock::now()-t).count());
+             }else ++misses;
+            }
+            const int nextGen=next;
+            state[oldState]->process(a.data(),B);
+            if(nextGen>=0){
+             state[other]->process(nextA.data(),B);
+             for(int i=0;i<B;++i){float m=float(mix+i)/fade;a[i]+=m*(nextA[i]-a[i]);}
+             mix+=B;
+             if(mix==fade){mailbox->release(currentLease);currentLease=nextLease;nextLease={};current=next;active=other;next=-1;mix=0;++transitions;}
+            }
+            watched=false;maxCallback=std::max(maxCallback,std::chrono::duration<double,std::micro>(Clock::now()-begin).count());
+            if(adopted>=0)direct[other]->reset();
+            direct[oldState]->processBlock(b.data(),B,kernels[oldGen%3]->ll.data());
+            if(nextGen>=0){direct[other]->processBlock(nextB.data(),B,kernels[nextGen%3]->ll.data());for(int i=0;i<B;++i){float m=float(fadeStart+i)/fade;b[i]+=m*(nextB[i]-b[i]);}}
+            for(int i=0;i<B;++i){finite&=std::isfinite(a[i])&&std::isfinite(b[i]);error=std::max(error,std::abs(double(a[i])-b[i]));++count;}
+            completed.store(block+1,std::memory_order_release);
+           }
+           stop.store(true,std::memory_order_release);worker.join();
+           mailbox->release(currentLease);mailbox->release(nextLease);
+           bool ok=ownership&&!failed.load()&&ordered&&finite&&adoptions==G&&transitions==G&&misses>=8&&error<=2e-6&&allocations==0&&deallocations==0;
+           std::cout<<"{\"sr\":"<<sr<<",\"partition\":"<<P<<",\"samples\":"<<count<<",\"callbacks\":"<<blocks<<",\"adoptions\":"<<adoptions<<",\"completed_crossfades\":"<<transitions<<",\"not_ready_callbacks\":"<<misses<<",\"max_error\":"<<error<<",\"new_calls\":"<<allocations<<",\"delete_calls\":"<<deallocations<<",\"max_callback_us\":"<<maxCallback<<",\"max_adopt_us\":"<<maxAdopt<<",\"ownership_gate\":"<<(ownership?"true":"false")<<",\"passed\":"<<(ok?"true":"false")<<"}"<<std::endl;
+           return ok;
+          }
+          int main(){std::cout<<std::setprecision(12);bool ok=true;
+           for(int sr:{44100,48000}){
+            std::array<std::unique_ptr<LinearPhaseKernels>,3> kernels;
+            for(int i=0;i<3;++i){kernels[i]=std::make_unique<LinearPhaseKernels>();std::array<BandSettings,kMaxBands> bands{};bands[0].enabled=true;bands[0].gainDb=i==0?6:i==1?-9:0;bands[0].frequencyHz=1000+i*2500;bands[0].q=1;LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*kernels[i]);}
+            ok&=test<64>(sr,kernels);ok&=test<128>(sr,kernels);
+           }
+           return ok?0:1;
+          }
+          '@ | Set-Content -Encoding utf8 (Join-Path $d 'probe.cpp')
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+          Push-Location $d
+          try {
+            cl.exe /nologo /std:c++17 /O2 /EHsc probe.cpp /Fe:fir-probe.exe /link /STACK:8388608
+            if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
+            & .\fir-probe.exe | Tee-Object -FilePath results.jsonl
+            if ($LASTEXITCODE -ne 0) { throw 'FIR native mailbox equivalence failed' }
+            Write-Host 'FIR_NATIVE_MAILBOX_VERIFIED'
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-audit145-1-mailbox-evidence
+          path: ${{ runner.temp }}/prism-fir/results.jsonl
+          if-no-files-found: warn
