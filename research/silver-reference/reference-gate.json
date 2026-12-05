@@ -1,0 +1,65 @@
+{
+  "schema": "apex.rea.silver.reference-gate.v1",
+  "reference": "UADx LA-2A Silver Compressor",
+  "binary": {
+    "size_bytes": 11493672,
+    "sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783"
+  },
+  "host": {
+    "runner": "windows-2022",
+    "platform": "Windows-2022Server-10.0.20348-SP0",
+    "pedalboard": "0.9.23"
+  },
+  "evidence": {
+    "load": {
+      "run": 47470011364,
+      "artifact": 15912543756,
+      "verified": true
+    },
+    "canary1": {
+      "run": 47478911153,
+      "artifact": 15915332751,
+      "conclusion": "failure",
+      "error": "Peak Reduction public parameter not uniquely identified"
+    },
+    "canary2": {
+      "run": 47479114158,
+      "artifact": 15915053944,
+      "conclusion": "failure",
+      "default_48000_exact_passthrough": true,
+      "active_44100": [
+        {
+          "requested_raw": 0,
+          "observed_raw": 0,
+          "display": "25.0",
+          "exact_passthrough": true
+        },
+        {
+          "requested_raw": 0.8,
+          "observed_raw": 0.800000011920929,
+          "display": "25.0",
+          "exact_passthrough": true
+        }
+      ],
+      "compression_contrast_db": [
+        0,
+        0
+      ],
+      "active_48000": "not_attempted_after_gate_failure"
+    }
+  },
+  "license_status": "not_independently_verified",
+  "sonic_reference_status": "blocked",
+  "confirmed_cause": null,
+  "environment_limitations": [
+    "Single VST3 file in temporary folder; official complete installation not established",
+    "Windows Server 2022 is not listed among officially supported UADx operating systems",
+    "No independently verified legitimate activation on runner"
+  ],
+  "official_references": [
+    "https://help.uaudio.com/hc/en-us/articles/5172379808276-UAD-Native-Plug-ins-UADx-and-UAD-Spark-Studio-System-Requirements",
+    "https://help.uaudio.com/hc/en-us/articles/18773675201428-Error-Messages-Appear-When-Loading-a-UAD-Native-Plug-in-in-My-DAW",
+    "https://help.uaudio.com/hc/en-us/articles/5085235532052-UA-Connect-with-Native-UAD-Plug-Ins"
+  ],
+  "next_gate": "Official complete installation and valid activation in supported Windows environment; retain same REA host and re-run ordinary audio controls/readback and compression test. No change to licensing or APEX DSP. Hosted windows-2022 remains the requested runner for existing reference workflow; any alternative environment requires owner approval."
+}
