@@ -234,6 +234,36 @@ jobs:
               status.update(status="reference_independent_calibration_complete",independent_cases=ni,independent_windows=ni*16)
               save()
               print("REFERENCE_INDEPENDENT_CALIBRATION_COMPLETE",ni,flush=True)
+              # Independent nominal attack settings, frozen native mapping.
+              set_checked(fx,"threshold",-18)
+              set_checked(fx,"ratio","4.00:1")
+              set_checked(fx,"release",200)
+              nadaptive=0
+              rate=48000
+              t=np.arange(rate*4,dtype=np.float64)/rate
+              with (out/"reference-adaptive-timing.csv").open("w",newline="",encoding="utf-8") as stream:
+                  writer=csv.writer(stream)
+                  writer.writerow(["rate","frequency_hz","attack_ms","channel","window_start_s","window_end_s","gain_db","observed_threshold","observed_attack","observed_release","observed_ratio"])
+                  for hz in (523,1801):
+                      v=np.where((t>=1)&(t<3),.65,.035)*np.sin(2*np.pi*hz*t+.37)
+                      x=np.stack([v,.8*v]).astype(np.float32)
+                      for attack in (.1,3.,7.,20.,100.):
+                          set_checked(fx,"attack",attack)
+                          y=np.asarray(fx.process(x.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+                          if y.shape!=x.shape or not np.isfinite(y).all() or np.max(np.abs(y))<=1e-6:
+                              raise ValueError("Invalid adaptive reference output")
+                          for ch in range(2):
+                              for a,b in independent_windows:
+                                  lo,hi=round(a*rate),round(b*rate)
+                                  gx=np.linalg.norm(x[ch,lo:hi].astype(np.float64))
+                                  gy=np.linalg.norm(y[ch,lo:hi].astype(np.float64))
+                                  gain=float(20*np.log10(max(1e-12,gy)/max(1e-12,gx)))
+                                  writer.writerow([rate,hz,attack,ch,a,b,gain,str(fx.threshold),str(fx.attack),str(fx.release),str(fx.ratio)])
+                          nadaptive+=1
+              if nadaptive!=10: raise ValueError("Incomplete adaptive reference matrix")
+              status.update(adaptive_cases=nadaptive,adaptive_windows=nadaptive*16)
+              save()
+              print("REFERENCE_ADAPTIVE_TIMING_COMPLETE",nadaptive,flush=True)
               # Same source hashes, preparation and settings as native lab.
               import shutil
               inputs=pathlib.Path(os.environ["RUNNER_TEMP"])/"precision-real-input"
