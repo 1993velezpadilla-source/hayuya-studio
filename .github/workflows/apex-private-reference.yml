@@ -1,4 +1,4 @@
-name: APEX private REA Silver sonic canary 2
+name: APEX private REA Silver FabFilter-style control diagnostic
 on:
   push:
     branches: [lab/apex-silver-reference-20261204]
@@ -76,41 +76,47 @@ jobs:
               (out/"initial-parameters.json").write_text(json.dumps(snapshot(fx),indent=2,allow_nan=False),encoding="utf-8")
               save()
               print("REFERENCE_LOADED",fx.name,flush=True)
-              # Normal public audio processing only. No activation changes, no license controls.
-              status["default_probe"]=render(fx,48000)
-              status["sonic_processing"]="default_render_completed_not_yet_qualified"
-              save()
-              if status["default_probe"]["exact_passthrough"]:
-                  status["default_passthrough_warning"]="Default render is bit-identical to input; do not infer authorization."
-                  save()
+              # Match the successful Precision C host procedure: public display-unit
+              # attribute setter, checked readback, then ordinary audio processing.
+              # This is a host-control diagnostic, not an authorization test.
               key="peak_reduct"
               if key not in fx.parameters:
-                  raise ValueError("Observed Silver Peak Reduction public parameter missing")
-              # Identity established by initial-parameters.json from run 47478911153.
-              # Use only the ordinary exposed audio control. No licensing intervention.
-              status["peak_reduction_parameter"]=key
+                  raise ValueError("Missing expected public control")
+              status["method"]="precision_c_display_unit_setattr"
+              status["readback"]=[]
               status["cases"]=[]
+              status["peak_reduction_parameter"]=key
               del fx
               for rate in (44100,48000):
                   results=[]
-                  for requested in (0.0,0.8):
+                  for requested in (0.0,80.0):
                       fx=new_fx()
-                      p=fx.parameters[key]
-                      p.raw_value=requested
-                      observed=float(p.raw_value)
-                      if abs(observed-requested)>0.02:
-                          raise ValueError("Peak Reduction readback mismatch")
-                      case={"rate":rate,"buffer_size":256,"requested_raw":requested,"observed_raw":observed,"display":str(getattr(fx,key)),"metrics":render(fx,rate)}
+                      before=snapshot(fx)
+                      setattr(fx,key,float(requested))
+                      after=snapshot(fx)
+                      display=float(getattr(fx,key))
+                      check={"rate":rate,"requested_display":requested,"before":before,"after_set":after,"display_match":bool(abs(display-requested)<=0.15)}
+                      status["readback"].append(check)
+                      save()
+                      print("CONTROL_READBACK",json.dumps({"requested":requested,"display":display,"raw":after[key]["raw"]}),flush=True)
+                      if not check["display_match"]:
+                          raise ValueError("Public display-unit setter readback failed; stop and inspect ordinary installation and host compatibility")
+                      metrics=render(fx,rate)
+                      check["after_render"]=snapshot(fx)
+                      case={"rate":rate,"buffer_size":256,"requested_display":requested,"observed_display":display,"metrics":metrics}
                       results.append(case)
                       status["cases"].append(case)
                       save()
+                      print("PCM_CANARY",json.dumps(case),flush=True)
+                      if abs(float(getattr(fx,key))-requested)>0.15:
+                          raise ValueError("Public control changed during render; stop for diagnosis")
                       del fx
                   low,high=(c["metrics"] for c in results)
                   contrast=[(high["loud_db"][ch]-high["quiet_db"][ch])-(low["loud_db"][ch]-low["quiet_db"][ch]) for ch in range(2)]
                   status.setdefault("compression_contrast_db",{})[str(rate)]=contrast
                   save()
                   if high["exact_passthrough"] or not all(x < -1.0 for x in contrast):
-                      raise ValueError("Level-dependent compression not demonstrated; stop and inspect normal authorization or routing")
+                      raise ValueError("No level-dependent compression after public setter; stop and require official installation and valid authorization")
               status.update(status="sonic_canary_pass",sonic_processing="level_dependent_compression_observed")
               save()
               print("REFERENCE_SONIC_CANARY_PASS",flush=True)
@@ -131,6 +137,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: silver-vst3-sonic-canary-2-evidence
+          name: silver-vst3-display-control-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
