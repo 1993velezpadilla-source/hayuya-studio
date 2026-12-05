@@ -1,0 +1,100 @@
+{
+  "status": "bundle_layout_verified_only",
+  "layout": "VST3 bundle candidate; vendor installed layout not independently confirmed",
+  "binary_sha256": "34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783",
+  "resources_sha256": "c19e74926a32ffd7fa9b282452b9e9ad053435cc4fa774206b1ff5b7b8310f07",
+  "resource_files": [
+    {
+      "path": "Contents/Resources/html/uaserver.html",
+      "size": 28811,
+      "sha256": "8aa00b5966cc6cc1e04d54a6abd8f8f2829c92a1f111dc3273fc47145a3952bc"
+    },
+    {
+      "path": "Contents/Resources/manifest.json",
+      "size": 7958,
+      "sha256": "e83af2266a22944c70d4e1ee6810bb958a59c207f0e3afe2acc210dd30977fd9"
+    },
+    {
+      "path": "Contents/Resources/page_table.xml",
+      "size": 15416,
+      "sha256": "0600b4f074ac95c7807bb3ddb4abf291f21ae4429585e88d94ec9a74e85442af"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-arm64/native/WebView2Loader.dll",
+      "size": 127952,
+      "sha256": "7148bd250a64969d900b7703d6a4e9da7998a8ddc1af002e45d1bb043ce9ba06"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-arm64/native_uap/Microsoft.Web.WebView2.Core.dll",
+      "size": 612256,
+      "sha256": "e6313f37e7783b04c905c047653b0ece243689ebad0f7c00e7e10256384a06aa"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-x64/native/WebView2Loader.dll",
+      "size": 140184,
+      "sha256": "ad8bb426a8e438493db4d703242f373d9cb36d8c13e88b6647cd083716e09bef"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-x64/native_uap/Microsoft.Web.WebView2.Core.dll",
+      "size": 425880,
+      "sha256": "bbe329e5250690e90b7fd02aca830ef60685c6865c62cc91c19deee42433e9e3"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-x86/native/WebView2Loader.dll",
+      "size": 109472,
+      "sha256": "58adea8c6896abf767ef1ee8c764a4c8734c486cfdb4e001529ea01e9d071fb2"
+    },
+    {
+      "path": "Contents/Resources/WebView2/runtimes/win-x86/native_uap/Microsoft.Web.WebView2.Core.dll",
+      "size": 491936,
+      "sha256": "a9501f9da070b8aeb5b37063574c17618d5ff3d6733afc44e3da072c13d6fc24"
+    }
+  ],
+  "plugin_execution": "not_attempted",
+  "license_status": "not_independently_verified",
+  "luna_engine_transplant": false,
+  "manifest_audit": {
+    "version": "1.3.16",
+    "build": 1292,
+    "resources_algo_manifest_equals_luna_manifest": true,
+    "presets": 29,
+    "declared_controls": [
+      [
+        "peak_reduct",
+        "continuous"
+      ],
+      [
+        "gain",
+        "continuous"
+      ],
+      [
+        "comp_limit",
+        "toggle"
+      ],
+      [
+        "emphasis",
+        "continuous"
+      ],
+      [
+        "mix",
+        "continuous"
+      ]
+    ],
+    "runtime_parameter_names": [
+      "peak_reduct",
+      "gain",
+      "comp_limit",
+      "emphasis",
+      "meter",
+      "mix",
+      "power",
+      "master_bypass"
+    ],
+    "previous_failed_run": 47479696904,
+    "observed_peak_reduction_range": [
+      25,
+      25
+    ]
+  },
+  "next_gate": "Transfer the original Resources.zip to runner using an approved owner-supplied download URL; verify exact archive, stage candidate bundle only, and use normal installation and authorization. No plugin execution on Linux; no license intervention or proprietary binaries in Git."
+}
