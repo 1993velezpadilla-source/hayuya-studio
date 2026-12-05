@@ -35,7 +35,14 @@ jobs:
           python-version: '3.12'
           architecture: x64
       - name: REA Audio Windows host dependencies
-        run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
+        run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 scipy==1.16.3 soundfile==0.13.1
+      - name: Prepare pinned CC0 real audio fixtures
+        shell: pwsh
+        run: |
+          $script="$env:RUNNER_TEMP/prepare-precision-real-audio.py"
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/1993velezpadilla-source/apex/058a619d59cbbc0b19d7e608648425ad1f193cb5/My%20DAW/DAW_Core/Scripts/prepare_precision_real_audio.py' -OutFile $script
+          python $script "$env:RUNNER_TEMP/precision-real-input"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Render REA reference canary and validate parameter readback
         shell: pwsh
         run: |
@@ -221,6 +228,29 @@ jobs:
               status.update(status="reference_independent_calibration_complete",independent_cases=ni,independent_windows=ni*16)
               save()
               print("REFERENCE_INDEPENDENT_CALIBRATION_COMPLETE",ni,flush=True)
+              # Same source hashes, preparation and settings as native lab.
+              import shutil
+              inputs=pathlib.Path(os.environ["RUNNER_TEMP"])/"precision-real-input"
+              real=out/"real-audio"
+              real.mkdir(exist_ok=True)
+              shutil.copyfile(inputs/"manifest.json",real/"manifest.json")
+              set_checked(fx,"threshold",-18)
+              set_checked(fx,"ratio","4.00:1")
+              set_checked(fx,"attack",7)
+              set_checked(fx,"release",200)
+              for name in ("vocal","djembe","bongo"):
+                  x,rate=sf.read(inputs/(name+".wav"),dtype="float32",always_2d=True)
+                  if rate!=48000 or x.shape[1]!=2 or not np.isfinite(x).all():
+                      raise ValueError("Invalid real fixture")
+                  y=np.asarray(fx.process(x.T.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+                  if y.shape!=x.T.shape or not np.isfinite(y).all() or np.max(np.abs(y))<=1e-6:
+                      raise ValueError("Invalid reference real render")
+                  sf.write(real/(name+"-dry.wav"),x,rate,subtype="FLOAT")
+                  sf.write(real/(name+"-reference.wav"),y.T,rate,subtype="FLOAT")
+              status.update(status="reference_real_audio_complete",real_audio_cases=3)
+              save()
+              print("REFERENCE_REAL_AUDIO_COMPLETE",3,flush=True)
+
 
 
 
