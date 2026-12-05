@@ -124,6 +124,38 @@ jobs:
               status["status"]="active_and_unity_canaries_passed_matched_subset_only"
               save()
               print("REFERENCE_MATCHED_CANARY_PASS",flush=True)
+              # Matched clean-mode isolation: stereo geometry x attack x release.
+              import csv, hashlib
+              set_checked(fx,"ratio","4.00:1")
+              windows=[(.7,.9),(1,1.005),(1.005,1.01),(1.01,1.02),(1.02,1.05),(1.05,1.1),(1.7,1.9),(2,2.01),(2.01,2.05),(2.05,2.1),(2.1,2.2),(2.7,2.9)]
+              fields=["right_factor","attack_ms","release_ms","observed_attack_ms","observed_release_ms","dry_sha256","channel","window_start_s","window_end_s","gain_db"]
+              count=0
+              with (out/"reference-envelope-sweep.csv").open("w",newline="",encoding="utf-8") as stream:
+                  writer=csv.DictWriter(stream,fieldnames=fields)
+                  writer.writeheader()
+                  for factor in (1.0,0.6,-0.6):
+                      x=np.stack([amp*carrier,factor*amp*carrier]).astype(np.float32)
+                      digest=hashlib.sha256(np.ascontiguousarray(x.T).tobytes()).hexdigest()
+                      for attack in (1,10,50):
+                          set_checked(fx,"attack",attack)
+                          for release in (40,120,400):
+                              set_checked(fx,"release",release)
+                              y=np.asarray(fx.process(x.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+                              if y.shape!=x.shape or not np.isfinite(y).all() or np.max(np.abs(y))<=1e-6:
+                                  raise ValueError("Invalid sweep output")
+                              for ch in range(2):
+                                  for a,b in windows:
+                                      lo,hi=round(a*rate),round(b*rate)
+                                      gx=np.linalg.norm(x[ch,lo:hi].astype(np.float64))
+                                      gy=np.linalg.norm(y[ch,lo:hi].astype(np.float64))
+                                      gain=float(20*np.log10(max(1e-12,gy)/max(1e-12,gx)))
+                                      writer.writerow(dict(right_factor=factor,attack_ms=attack,release_ms=release,observed_attack_ms=str(fx.attack),observed_release_ms=str(fx.release),dry_sha256=digest,channel=ch,window_start_s=a,window_end_s=b,gain_db=gain))
+                              count+=1
+              if count!=27: raise ValueError("Incomplete envelope matrix")
+              status.update(status="reference_envelope_sweep_complete",envelope_cases=count,envelope_windows=count*2*len(windows))
+              save()
+              print("REFERENCE_ENVELOPE_SWEEP_COMPLETE",count,flush=True)
+
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               save()
