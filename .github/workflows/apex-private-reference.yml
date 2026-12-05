@@ -67,11 +67,14 @@ jobs:
                   save()
                   if isinstance(v,bool):
                       aliases=({"used","enabled","on","true","yes","active"} if v else {"unused","disabled","off","false","no","inactive"})
-                      candidates=[x for x in opts if str(x).strip().lower() in aliases]
+                      candidates=[x for x in opts if str(x).strip().lower() in aliases or str(x).strip().lower().split()[-1:] in [[a] for a in aliases]]
                       if len(candidates)==1:
                           v=candidates[0]
                   setattr(fx,name,v)
-                  return value(name)
+                  actual=value(name)
+                  status["parameter_schema"][name]["after"]=actual
+                  save()
+                  return actual
               def measure(x,y,sr,f):
                   a=np.asarray(y)
                   if a.shape != x.shape or not np.isfinite(a).all():
