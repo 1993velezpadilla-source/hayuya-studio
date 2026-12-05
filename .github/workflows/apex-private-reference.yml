@@ -1,4 +1,4 @@
-name: APEX Prism EQ Audit 138 filter shapes
+name: APEX Prism EQ Audit 139 phase latency impulse
 on:
   push:
     branches: [lab/apex-prism-eq-reference-20261204]
@@ -88,56 +88,66 @@ jobs:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
-              shapes=list(fx.parameters["band_1_shape"].valid_values)
-              slopes=list(fx.parameters["band_1_slope"].valid_values)
-              status["shape_options"]=[str(s) for s in shapes]
-              status["slope_options"]=[str(s) for s in slopes]
-              status["default_slope"]=value("band_1_slope")
+              mode_candidates={}
+              for name,p in fx.parameters.items():
+                  if any(k in name.lower() for k in ("mode","phase","resolution")) and not name.startswith("band_"):
+                      opts=[str(v) for v in (p.valid_values or [])]
+                      mode_candidates[name]={"options":opts,"current":value(name)}
+              status["mode_candidates"]=mode_candidates
+              save()
+              mode_names=[n for n,p in mode_candidates.items() if any("zero latency" in s.lower() for s in p["options"]) and any("linear phase" in s.lower() for s in p["options"])]
+              if len(mode_names)!=1: raise RuntimeError("Cannot identify unique processing mode from native schema")
+              mode_name=mode_names[0]
+              modes=mode_candidates[mode_name]["options"]
+              status["mode_parameter"]=mode_name
+              status["mode_options"]=modes
               status["measurements"]=[]
+              status["latency_scope"]="Host-returned PCM timing; host may compensate plugin latency. Peak offset is not necessarily reported VST3 latency."
               save()
-              for shape in shapes:
-                  label=str(shape)
-                  set_param("band_1_shape",shape)
-                  key=label.lower().replace(" ","").replace("-","")
-                  cut=key in ("lowcut","highcut","highpass","lowpass")
-                  choices=[None]
-                  if cut:
-                      choices=[s for s in slopes if str(s).lower().split()[0] in ("12","24","48")]
-                      if not choices: choices=[None]
-                  for slope in choices:
-                      if slope is not None: set_param("band_1_slope",slope)
-                      gain=6.0 if key in ("bell","lowshelf","highshelf","tiltshelf","flattilt") else 0.0
-                      set_param("band_1_gain",gain)
-                      for sr in (44100,48000):
-                          gains={}
-                          max_lr=0.0
-                          for freq in (125,250,500,1000,2000,4000,8000):
-                              t=np.arange(sr*2,dtype=np.float64)/sr
-                              x=np.ascontiguousarray(np.tile((0.05*np.sin(2*np.pi*freq*t)).astype(np.float32),(2,1)))
-                              y=fx(x,sr,buffer_size=256,reset=True)
-                              gains[str(freq)]=measure(x,y,sr,freq)
-                              max_lr=max(max_lr,float(np.max(np.abs(y[0]-y[1]))))
-                          lo,mid,hi=gains["250"],gains["1000"],gains["4000"]
-                          check=None
-                          if key=="bell": check=abs(mid-6)<0.75 and mid>lo+2 and mid>hi+2
-                          elif key=="lowshelf": check=lo>hi+3
-                          elif key=="highshelf": check=hi>lo+3
-                          elif key in ("lowcut","highpass"): check=hi>lo+6
-                          elif key in ("highcut","lowpass"): check=lo>hi+6
-                          elif key=="notch": check=mid<min(lo,hi)-10
-                          elif key=="bandpass": check=mid>max(lo,hi)+6
-                          elif key=="allpass": check=max(abs(g) for g in gains.values())<0.75
-                          m={"shape":label,"shape_readback":value("band_1_shape"),"slope_readback":value("band_1_slope"),"gain_readback":value("band_1_gain"),"sample_rate":sr,"response_db":gains,"channel_delta_max":max_lr,"directional_check":check}
-                          status["measurements"].append(m)
-                          save()
-                          print("SHAPE_PROBE",json.dumps(m),flush=True)
-                  if cut: set_param("band_1_slope",status["default_slope"])
-              checks=[m["directional_check"] for m in status["measurements"] if m["directional_check"] is not None]
-              status["directional_checks"]={"passed":sum(checks),"total":len(checks)}
-              status["audio_processing_status"]="shape_matrix_verified" if checks and all(checks) else "shape_matrix_unexpected_response"
+              def impulse(sr,buf):
+                  n=sr*4
+                  at=sr
+                  x=np.zeros((2,n),dtype=np.float32)
+                  x[:,at]=0.1
+                  y=np.asarray(fx(x,sr,buffer_size=buf,reset=True))
+                  if y.ndim!=2 or y.shape[0]!=2 or not np.isfinite(y).all(): raise RuntimeError("Invalid impulse output")
+                  h=y[0].astype(np.float64)/float(x[0,at])
+                  pk=int(np.argmax(np.abs(h)))
+                  peak=float(abs(h[pk]))
+                  if peak<1e-8: raise RuntimeError("Silent impulse response")
+                  energy=float(np.dot(h,h))
+                  nz=np.flatnonzero(np.abs(h)>peak*1e-6)
+                  radius=min(2048,pk,len(h)-pk-1)
+                  left=h[pk-radius:pk]
+                  right=h[pk+1:pk+1+radius][::-1]
+                  sym=float(np.linalg.norm(left-right)/max(np.linalg.norm(np.concatenate((left,right))),1e-20))
+                  response={}
+                  idx=np.arange(len(h),dtype=np.float64)-at
+                  for hz in (125,250,500,1000,2000,4000,8000):
+                      z=np.dot(h,np.exp(-2j*np.pi*hz*idx/sr))
+                      response[str(hz)]={"gain_db":float(20*np.log10(max(abs(z),1e-20))),"phase_deg":float(np.angle(z,deg=True)),"peak_aligned_phase_deg":float(np.angle(z*np.exp(2j*np.pi*hz*(pk-at)/sr),deg=True))}
+                  return {"input_samples":n,"output_samples":len(h),"input_impulse_index":at,"peak_index":pk,"peak_offset_samples":pk-at,"peak_offset_ms":(pk-at)*1000/sr,"first_above_minus120db_relative_peak":int(nz[0])-at,"last_above_minus120db_relative_peak":int(nz[-1])-at,"peak":peak,"energy":energy,"pre_peak_energy_fraction":float(np.dot(h[:pk],h[:pk])/energy),"symmetry_relative_error":sym,"channel_delta_max":float(np.max(np.abs(y[0]-y[1]))),"response":response,"impulse_excerpt":{"first_index_relative_to_input":pk-radius-at,"samples":h[pk-radius:pk+radius+1].tolist()}}
+              for mode in modes:
+                  set_param(mode_name,mode)
+                  for sr in (44100,48000):
+                      for buf in (64,256):
+                          for shape,gain in (("Bell",0.0),("Bell",6.0),("All Pass",0.0)):
+                              set_param("band_1_shape",shape)
+                              set_param("band_1_gain",gain)
+                              m=impulse(sr,buf)
+                              m.update(mode=mode,mode_readback=value(mode_name),sample_rate=sr,buffer_size=buf,shape=shape,gain_db=gain)
+                              actual=m["response"]["1000"]["gain_db"]
+                              m["amplitude_check"]=abs(actual-gain)<0.75
+                              status["measurements"].append(m)
+                              save()
+                              summary={k:v for k,v in m.items() if k!="impulse_excerpt"}
+                              print("IMPULSE_PROBE",json.dumps(summary),flush=True)
+              checks=[m["amplitude_check"] for m in status["measurements"]]
+              status["checks"]={"passed":sum(checks),"total":len(checks)}
+              status["audio_processing_status"]="impulse_matrix_verified" if checks and all(checks) else "impulse_matrix_unexpected_response"
               save()
-              if not checks or not all(checks): raise RuntimeError("One or more shape response checks failed")
-              print("SHAPE_MATRIX_VERIFIED",len(status["measurements"]),len(checks),flush=True)
+              if not checks or not all(checks): raise RuntimeError("Impulse amplitude checks failed")
+              print("IMPULSE_MATRIX_VERIFIED",len(checks),flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -157,6 +167,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prism-audit138-shape-evidence
+          name: prism-audit139-impulse-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
