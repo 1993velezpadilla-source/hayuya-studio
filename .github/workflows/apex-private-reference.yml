@@ -1,7 +1,7 @@
-name: APEX private REA Silver sonic canary
+name: REA Silver original host public control recheck
 on:
   push:
-    branches: [lab/apex-silver-reference-20261204]
+    branches: [lab/silver-public-controls-recheck-20261205]
     paths: ['.github/workflows/apex-private-reference.yml']
 permissions:
   contents: read
@@ -56,7 +56,7 @@ jobs:
               return fx
           def render(fx,rate):
               t=np.arange(rate*6,dtype=np.float64)/rate
-              v=np.where((t>=1)&(t<4),0.65,0.025)*np.sin(2*np.pi*1000*t)
+              v=np.where((t>=1)&(t<4),0.25,0.025)*np.sin(2*np.pi*1000*t)
               dry=np.stack([v,v]).astype(np.float32)
               wet=np.asarray(fx.process(dry.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
               if wet.shape!=dry.shape or not np.isfinite(wet).all():
@@ -73,43 +73,55 @@ jobs:
           try:
               fx=new_fx()
               status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters),is_effect=True,is_instrument=False)
-              (out/"initial-parameters.json").write_text(json.dumps(snapshot(fx),indent=2,allow_nan=False),encoding="utf-8")
               save()
               print("REFERENCE_LOADED",fx.name,flush=True)
-              # Normal public audio processing only. No activation changes, no license controls.
-              status["default_probe"]=render(fx,48000)
-              status["sonic_processing"]="default_render_completed_not_yet_qualified"
-              save()
-              if status["default_probe"]["exact_passthrough"]:
-                  status["default_passthrough_warning"]="Default render is bit-identical to input; do not infer authorization."
-                  save()
-              keys=[k for k in fx.parameters if k.replace("_","").casefold()=="peakreduction"]
-              if len(keys)!=1:
-                  raise ValueError("Peak Reduction public parameter not uniquely identified")
-              key=keys[0]
-              status["peak_reduction_parameter"]=key
+              # Only ordinary public controls; no installation or authorization modification.
+              def key_for(aliases):
+                  hits=[k for k in fx.parameters if k.replace("_","").casefold() in aliases]
+                  if len(hits)!=1:
+                      raise ValueError("Expected one public control: "+str(aliases)+"; found "+str(hits))
+                  return hits[0]
+              keys={name:key_for(aliases) for name,aliases in {
+                  "power":{"power"},"mix":{"mix"},"gain":{"gain"},
+                  "comp_limit":{"complimit"},"emphasis":{"emphasis"},
+                  "peak_reduction":{"peakreduct","peakreduction"}
+              }.items()}
+              status["controls"]=keys
               status["cases"]=[]
+              def read_controls(fx):
+                  return {name:{"raw":float(fx.parameters[k].raw_value),"display":str(getattr(fx,k))} for name,k in keys.items()}
+              status["initial_controls"]=read_controls(fx)
+              save()
               del fx
+              contrasts={}
               for rate in (44100,48000):
                   results=[]
-                  for requested in (0.0,0.8):
+                  for peak in (0.0,0.5,0.8):
                       fx=new_fx()
-                      p=fx.parameters[key]
-                      p.raw_value=requested
-                      observed=float(p.raw_value)
-                      if abs(observed-requested)>0.02:
-                          raise ValueError("Peak Reduction readback mismatch")
-                      case={"rate":rate,"buffer_size":256,"requested_raw":requested,"observed_raw":observed,"display":str(getattr(fx,key)),"metrics":render(fx,rate)}
-                      results.append(case)
+                      requested={"power":1.0,"mix":1.0,"gain":0.5,"comp_limit":0.0,"emphasis":1.0,"peak_reduction":peak}
+                      for name,v in requested.items():
+                          fx.parameters[keys[name]].raw_value=v
+                      observed=read_controls(fx)
+                      case={"rate":rate,"buffer_size":256,"requested":requested,"before_render":observed}
                       status["cases"].append(case)
                       save()
+                      if any(abs(observed[n]["raw"]-v)>0.02 for n,v in requested.items()):
+                          raise ValueError("Public normalized readback mismatch")
+                      case["metrics"]=render(fx,rate)
+                      case["after_render"]=read_controls(fx)
+                      save()
+                      print("PUBLIC_CONTROL_CASE",json.dumps(case,allow_nan=False),flush=True)
+                      if any(abs(case["after_render"][n]["raw"]-v)>0.02 for n,v in requested.items()):
+                          raise ValueError("Control changed during render")
+                      results.append(case["metrics"])
                       del fx
-                  low,high=(c["metrics"] for c in results)
+                  low,mid,high=results
                   contrast=[(high["loud_db"][ch]-high["quiet_db"][ch])-(low["loud_db"][ch]-low["quiet_db"][ch]) for ch in range(2)]
-                  status.setdefault("compression_contrast_db",{})[str(rate)]=contrast
+                  contrasts[str(rate)]=contrast
+                  status["compression_contrast_db"]=contrasts
                   save()
                   if high["exact_passthrough"] or not all(x < -1.0 for x in contrast):
-                      raise ValueError("Level-dependent compression not demonstrated; inspect authorization or ordinary settings")
+                      raise ValueError("No level-dependent compression with ordinary controls; requires official installation and valid authorization. Stop.")
               status.update(status="sonic_canary_pass",sonic_processing="level_dependent_compression_observed")
               save()
               print("REFERENCE_SONIC_CANARY_PASS",flush=True)
@@ -130,6 +142,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: silver-vst3-sonic-canary-evidence
+          name: silver-public-control-recheck-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
