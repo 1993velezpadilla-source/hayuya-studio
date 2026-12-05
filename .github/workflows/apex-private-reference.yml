@@ -8,7 +8,7 @@ permissions:
 jobs:
   load-reference:
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Download and verify exact owner-supplied VST3
         shell: pwsh
@@ -48,6 +48,13 @@ jobs:
           $script="$env:RUNNER_TEMP/prepare-precision-real-audio.py"
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/1993velezpadilla-source/apex/970f60d81ff5f7fb9b5abf4a1188ecab299812be/My%20DAW/DAW_Core/Scripts/prepare_precision_real_audio.py' -OutFile $script
           python $script "$env:RUNNER_TEMP/precision-real-input"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Download pinned Vocadito v3 real voices
+        shell: pwsh
+        run: |
+          $script="$env:RUNNER_TEMP/prepare-precision-vocal.py"
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/1993velezpadilla-source/apex/4c483b20ef81f3a64ec4ce8468b00cde02383673/My%20DAW/DAW_Core/Scripts/prepare_precision_vocal.py' -OutFile $script
+          python $script "$env:RUNNER_TEMP/precision-vocal-input"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Render REA reference canary and validate parameter readback
         shell: pwsh
@@ -291,6 +298,30 @@ jobs:
               status.update(status="reference_real_audio_complete",real_audio_cases=3)
               save()
               print("REFERENCE_REAL_AUDIO_COMPLETE",3,flush=True)
+              vocal_inputs=pathlib.Path(os.environ["RUNNER_TEMP"])/"precision-vocal-input"
+              vocal_out=out/"vocal-audio"
+              vocal_out.mkdir(exist_ok=True)
+              shutil.copyfile(vocal_inputs/"manifest.json",vocal_out/"manifest.json")
+              set_checked(fx,"style","Vocal")
+              nv=0
+              for i in range(1,9):
+                  name=f"voice{i:02d}"
+                  x,rate=sf.read(vocal_inputs/(name+".wav"),dtype="float32",always_2d=True)
+                  assert rate==48000 and x.shape[1]==2 and np.isfinite(x).all()
+                  sf.write(vocal_out/(name+"-dry.wav"),x,rate,subtype="FLOAT")
+                  for p,(threshold,ratio,attack,release) in enumerate(((-18,4,7,200),(-24,3,15,120),(-12,6,2,60))):
+                      for k,v in [("threshold",threshold),("ratio",f"{ratio:.2f}:1"),("attack",attack),("release",release)]:
+                          set_checked(fx,k,v)
+                      y=np.asarray(fx.process(x.T.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+                      assert y.shape==x.T.shape and np.isfinite(y).all() and np.max(np.abs(y))>1e-6
+                      sf.write(vocal_out/(name+f"-p{p}-reference.wav"),y.T,rate,subtype="FLOAT")
+                      (vocal_out/(name+f"-p{p}-parameters.json")).write_text(json.dumps(snapshot(fx),indent=2),encoding="utf-8")
+                      nv+=1
+              assert nv==24
+              status.update(vocal_cases=nv)
+              save()
+              print("REFERENCE_VOCAL_COMPLETE",nv,flush=True)
+
 
 
 
