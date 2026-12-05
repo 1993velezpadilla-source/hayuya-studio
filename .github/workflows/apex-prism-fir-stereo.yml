@@ -1,0 +1,141 @@
+name: APEX Prism EQ Audit 144.3 stereo FIR
+on:
+  push:
+    branches: [lab/apex-prism-eq-reference-20261204]
+    paths: ['.github/workflows/apex-prism-fir-stereo.yml']
+permissions:
+  contents: read
+jobs:
+  native-fir:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile native FIR and independent hybrid prototype
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $d=Join-Path $env:RUNNER_TEMP 'prism-fir'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $base='https://raw.githubusercontent.com/1993velezpadilla-source/apex/1667dac2ee917ec2e3b533e6392a8ffcbdf60615/My%20DAW/DAW_Core/Source/ParametricEQCore/'
+          foreach($n in @('ParametricEQEngine.h','ParametricEQBiquad.h','ParametricEQTypes.h','ParametricEQLinearPhase.h','ParametricEQResponseCore.h')) {
+            Invoke-WebRequest -Uri ($base+$n) -OutFile (Join-Path $d $n)
+          }
+          @'
+          #include "ParametricEQLinearPhase.h"
+          #include <chrono>
+          #include <vector>
+          #include <memory>
+          #include <random>
+          #include <iostream>
+          #include <iomanip>
+          #include <algorithm>
+          using namespace APEX::ParametricEQ;
+          using C=std::complex<double>;
+          using Clock=std::chrono::steady_clock;
+          template<int P> class Hybrid {
+           static constexpr int N=2*P,K=(kLinearPhaseKernelLength-P+P-1)/P;
+           using Frame=std::array<C,N>;
+           std::array<Frame,K> h{},x{};
+           std::array<C,N/2> w{};
+           std::array<double,P> head{},delay{},block{},tail{},overlap{};
+           int pos=0,ring=0;
+           void fft(Frame& a,bool inv) noexcept {
+            for(int i=1,j=0;i<N;++i){int b=N>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j)std::swap(a[i],a[j]);}
+            for(int len=2;len<=N;len*=2)for(int base=0;base<N;base+=len)for(int j=0;j<len/2;++j){
+             C v=a[base+j+len/2]*(inv?std::conj(w[j*N/len]):w[j*N/len]),u=a[base+j];
+             a[base+j]=u+v;a[base+j+len/2]=u-v;
+            }
+            if(inv)for(auto& v:a)v/=N;
+           }
+           void finish() noexcept {
+            auto& cur=x[ring];cur.fill({});for(int i=0;i<P;++i)cur[i]=block[i];fft(cur,false);
+            Frame sum{};
+            for(int k=0;k<K;++k){const auto& v=x[(ring+K-k)%K];for(int i=0;i<N;++i)sum[i]+=h[k][i]*v[i];}
+            fft(sum,true);
+            for(int i=0;i<P;++i){tail[i]=sum[i].real()+overlap[i];overlap[i]=sum[i+P].real();}
+            ring=(ring+1)%K;
+           }
+          public:
+           explicit Hybrid(const double* kernel){
+            for(int i=0;i<N/2;++i)w[i]=std::polar(1.0,-2*kPi*i/N);
+            for(int i=0;i<P;++i)head[i]=kernel[i];
+            for(int k=0;k<K;++k){for(int i=0;i<P;++i){int j=P+k*P+i;h[k][i]=j<kLinearPhaseKernelLength?kernel[j]:0.0;}fft(h[k],false);}
+           }
+           void process(float* a,int n) noexcept {
+            for(int i=0;i<n;++i){double v=std::isfinite(a[i])?a[i]:0.0;delay[pos]=block[pos]=v;double y=tail[pos];for(int j=0;j<P;++j)y+=head[j]*delay[(pos-j+P)&(P-1)];a[i]=std::isfinite(y)?static_cast<float>(y):0.0f;if(++pos==P){finish();pos=0;}}
+           }
+          };
+          struct Direct {
+           const double* h; LinearPhaseConvolverChannel c;
+           explicit Direct(const double* kernel):h(kernel){c.reset();}
+           void process(float* a,int n) noexcept {c.processBlock(a,n,h);}
+          };
+          struct Stats {double total=0,p99=0,max=0,transitionP99=0;};
+          double percentile(std::vector<double>& v){if(v.empty())return 0;std::sort(v.begin(),v.end());return v[(v.size()-1)*99/100];}
+          template<class Conv> Stats render(const std::vector<float>& left,const std::vector<float>& right,std::vector<float>& ol,std::vector<float>& orr,const LinearPhaseKernels& old,const LinearPhaseKernels& next,int buf,int mode){
+           const double* kernels[]={old.ll.data(),old.lr.data(),old.rl.data(),old.rr.data(),next.ll.data(),next.lr.data(),next.rl.data(),next.rr.data()};
+           std::array<std::unique_ptr<Conv>,8> c;
+           for(int i=0;i<8;++i)c[i]=std::make_unique<Conv>(kernels[i]);
+           std::array<std::array<float,256>,8> a{};
+           std::vector<double> times,trans;times.reserve(left.size()/buf+1);trans.reserve(times.capacity());Stats st;
+           constexpr int start=4096,fade=4096;
+           for(int pos=0;pos<(int)left.size();pos+=buf){
+            int n=std::min(buf,int(left.size())-pos);bool switching=mode==2&&pos>=start&&pos<start+fade;bool after=mode==2&&pos>=start+fade;
+            auto t=Clock::now();
+            auto run=[&](int off,bool cross){
+             std::copy_n(left.data()+pos,n,a[off].data());std::copy_n(right.data()+pos,n,a[off+3].data());
+             c[off]->process(a[off].data(),n);c[off+3]->process(a[off+3].data(),n);
+             if(cross){std::copy_n(right.data()+pos,n,a[off+1].data());std::copy_n(left.data()+pos,n,a[off+2].data());c[off+1]->process(a[off+1].data(),n);c[off+2]->process(a[off+2].data(),n);for(int i=0;i<n;++i){a[off][i]+=a[off+1][i];a[off+3][i]+=a[off+2][i];}}
+            };
+            if(!after)run(0,mode!=0);
+            if(switching||after)run(4,true);
+            for(int i=0;i<n;++i){
+             float l=after?a[4][i]:a[0][i],r=after?a[7][i]:a[3][i];
+             if(switching){float m=float(pos+i-start)/fade;l+=m*(a[4][i]-l);r+=m*(a[7][i]-r);}
+             ol[pos+i]=l;orr[pos+i]=r;
+            }
+            double us=std::chrono::duration<double,std::micro>(Clock::now()-t).count();
+            times.push_back(us);st.total+=us;st.max=std::max(st.max,us);if(switching)trans.push_back(us);
+           }
+           st.p99=percentile(times);st.transitionP99=percentile(trans);return st;
+          }
+          template<int P> bool compare(const std::vector<float>& l,const std::vector<float>& r,const LinearPhaseKernels& old,const LinearPhaseKernels& next,int sr,int buf,int mode){
+           std::vector<float> dl(l.size()),dr(l.size()),hl(l.size()),hr(l.size());
+           auto a=render<Direct>(l,r,dl,dr,old,next,buf,mode);auto b=render<Hybrid<P>>(l,r,hl,hr,old,next,buf,mode);
+           double err=0,sq=0;bool finite=true;for(int i=0;i<(int)l.size();++i){finite&=std::isfinite(hl[i])&&std::isfinite(hr[i]);double e=double(hl[i])-dl[i],f=double(hr[i])-dr[i];err=std::max({err,std::abs(e),std::abs(f)});sq+=e*e+f*f;}
+           bool ok=finite&&err<=2e-6;
+           std::cout<<"{\"sr\":"<<sr<<",\"buffer\":"<<buf<<",\"partition\":"<<P<<",\"mode\":"<<mode<<",\"samples\":"<<2*l.size()<<",\"max_error\":"<<err<<",\"rms_error\":"<<std::sqrt(sq/(2*l.size()))<<",\"direct_us\":"<<a.total<<",\"hybrid_us\":"<<b.total<<",\"direct_p99_us\":"<<a.p99<<",\"hybrid_p99_us\":"<<b.p99<<",\"direct_max_us\":"<<a.max<<",\"hybrid_max_us\":"<<b.max<<",\"direct_transition_p99_us\":"<<a.transitionP99<<",\"hybrid_transition_p99_us\":"<<b.transitionP99<<",\"budget_us\":"<<1e6*buf/sr<<",\"passed\":"<<(ok?"true":"false")<<"}"<<std::endl;return ok;
+          }
+          int main(){std::cout<<std::setprecision(12);bool ok=true;constexpr int S=16384;std::mt19937 rng(42);std::uniform_real_distribution<float> u(-.2f,.2f);
+           for(int sr:{44100,48000}){
+            auto diagonal=std::make_unique<LinearPhaseKernels>(),old=std::make_unique<LinearPhaseKernels>(),next=std::make_unique<LinearPhaseKernels>();
+            std::array<BandSettings,kMaxBands> bands{};bands[0].enabled=true;bands[0].gainDb=6;bands[0].frequencyHz=1000;bands[0].q=1;LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*diagonal);
+            bands[0].placement=ChannelPlacement::Side;LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*old);
+            bands[0].placement=ChannelPlacement::Mid;bands[0].gainDb=-9;bands[0].frequencyHz=3500;LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*next);
+            std::vector<float> l(S),r(S);for(int i=0;i<12000;++i){l[i]=u(rng);r[i]=u(rng);}l[0]=.8f;r[0]=-.3f;
+            for(int buf:{64,128,256})for(int mode:{0,1,2}){
+             const auto& k=mode==0?*diagonal:*old;
+             ok&=compare<64>(l,r,k,*next,sr,buf,mode);ok&=compare<128>(l,r,k,*next,sr,buf,mode);
+            }
+           }
+           return ok?0:1;
+          }
+          '@ | Set-Content -Encoding utf8 (Join-Path $d 'probe.cpp')
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+          Push-Location $d
+          try {
+            cl.exe /nologo /std:c++17 /O2 /EHsc probe.cpp /Fe:fir-probe.exe /link /STACK:8388608
+            if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
+            & .\fir-probe.exe | Tee-Object -FilePath results.jsonl
+            if ($LASTEXITCODE -ne 0) { throw 'FIR stereo equivalence failed' }
+            Write-Host 'FIR_STEREO_VERIFIED'
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-audit144-3-stereo-evidence
+          path: ${{ runner.temp }}/prism-fir/results.jsonl
+          if-no-files-found: warn
