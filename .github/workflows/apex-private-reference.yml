@@ -1,4 +1,4 @@
-name: APEX private REA Windows load
+name: APEX Prism EQ Audit 137 audio qualification
 on:
   push:
     branches: [lab/apex-prism-eq-reference-20261204]
@@ -53,8 +53,55 @@ jobs:
               status.update(status="loaded",plugin=fx.name,is_effect=bool(fx.is_effect),is_instrument=bool(fx.is_instrument),parameter_count=len(fx.parameters),parameter_names=list(fx.parameters),license_status="not_independently_verified")
               save()
               print("REFERENCE_LOADED",fx.name,flush=True)
+              import numpy as np
+              status["audio_processing_status"]="attempted"
+              status["measurements"]=[]
+              status["probe_scope"]="ordinary plugin processing; no license changes; activation not independently verified"
+              save()
+              def value(name):
+                  return str(getattr(fx,name))
+              def set_param(name,v):
+                  setattr(fx,name,v)
+                  return value(name)
+              def measure(x,y,sr,f):
+                  a=np.asarray(y)
+                  if a.shape != x.shape or not np.isfinite(a).all():
+                      raise RuntimeError("Invalid output shape or nonfinite samples")
+                  n=sr
+                  t=np.arange(n,dtype=np.float64)/sr
+                  ref=np.exp(-2j*np.pi*f*t)
+                  return float(20*np.log10(max(abs(np.dot(a[0,-n:],ref)),1e-20)/max(abs(np.dot(x[0,-n:],ref)),1e-20)))
+              status["parameter_settings"]={}
+              for name,v in [("band_1_used",True),("band_1_enabled",True),("band_1_frequency",1000.0),("band_1_q",1.0),("band_1_dynamics_enabled",False),("band_1_spectral_enabled",False),("bypass",False),("auto_gain",False)]:
+                  status["parameter_settings"][name]=set_param(name,v)
+              status["band_shape"]=value("band_1_shape")
+              save()
+              for sr in (44100,48000):
+                  for freq in (250,1000,4000):
+                      t=np.arange(sr*2,dtype=np.float64)/sr
+                      x=np.ascontiguousarray(np.tile((0.05*np.sin(2*np.pi*freq*t)).astype(np.float32),(2,1)))
+                      set_param("band_1_gain",0.0)
+                      actual0=value("band_1_gain")
+                      a=fx(x,sr,buffer_size=256,reset=True)
+                      g0=measure(x,a,sr,freq)
+                      set_param("band_1_gain",6.0)
+                      actual6=value("band_1_gain")
+                      b=fx(x,sr,buffer_size=256,reset=True)
+                      g6=measure(x,b,sr,freq)
+                      m={"sample_rate":sr,"frequency_hz":freq,"buffer_size":256,"baseline_gain_db":g0,"boosted_gain_db":g6,"delta_db":g6-g0,"gain_readback_baseline":actual0,"gain_readback_boosted":actual6,"output_peak":float(np.max(np.abs(b))),"output_rms":float(np.sqrt(np.mean(np.square(b.astype(np.float64))))),"channel_delta_max":float(np.max(np.abs(b[0]-b[1])))}
+                      status["measurements"].append(m)
+                      save()
+                      print("AUDIO_PROBE",json.dumps(m),flush=True)
+              centers=[m for m in status["measurements"] if m["frequency_hz"]==1000]
+              passed=all(abs(m["baseline_gain_db"])<=0.5 and abs(m["delta_db"]-6)<=0.75 and m["output_rms"]>1e-5 for m in centers)
+              status["audio_processing_status"]="verified_center_frequency_gain" if passed else "not_verified_unexpected_response"
+              save()
+              if not passed:
+                  raise RuntimeError("Expected 6 dB center-frequency response not verified; no license workaround attempted")
+              print("AUDIO_CENTER_GAIN_VERIFIED",flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
+              if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
               save()
               raise
           '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/apex-reference-load.py"
@@ -71,6 +118,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reference-load-evidence
+          name: prism-audit137-audio-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
