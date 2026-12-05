@@ -1,4 +1,4 @@
-name: APEX Prism EQ Audit 141 spectral dynamics
+name: APEX Prism EQ Audit 142 stereo routing
 on:
   push:
     branches: [lab/apex-prism-eq-reference-20261204]
@@ -89,45 +89,53 @@ jobs:
               status["band_shape"]=value("band_1_shape")
               save()
               status["measurements"]=[]
-              status["scope"]="Multitone spectral selectivity with identical input, baseline ordinary EQ, conventional dynamic EQ, spectral dynamics density and tilt. Characterization, not an assertion of equivalence."
-              set_param("band_1_gain",0.0)
-              set_param("band_1_dynamic_range",-6.0)
-              set_param("band_1_attack",50.0)
-              set_param("band_1_release",50.0)
-              set_param("band_1_dynamics_auto","Dynamics Manual")
-              set_param("band_1_threshold","-24.0 dB")
-              set_param("band_1_q",0.5)
-              freqs=(250,500,750,1000,1500,2000,4000)
-              levels=(-42,-42,-42,-9,-42,-42,-42)
-              scenarios=[("baseline",False,False,50.0,False),("conventional",True,False,50.0,False)]+[("spectral",True,True,d,t) for d in (0.0,50.0,100.0) for t in (False,True)]
-              def render(x,sr,buf):
-                  y=np.asarray(fx(x,sr,buffer_size=buf,reset=True))
-                  if y.shape!=x.shape or not np.isfinite(y).all(): raise RuntimeError("Invalid PCM")
-                  return y
-              for sr in (44100,48000):
-                  t=np.arange(sr*4,dtype=np.float64)/sr
-                  signal=sum(10**(lev/20)*np.sin(2*np.pi*f*t) for f,lev in zip(freqs,levels))
-                  x=np.ascontiguousarray(np.tile(signal.astype(np.float32),(2,1)))
-                  for buf in (64,256):
-                      for label,dyn,spec,density,tilt in scenarios:
-                          set_param("band_1_dynamics_enabled",dyn)
-                          set_param("band_1_spectral_enabled",spec)
-                          set_param("band_1_spectral_density",density)
-                          set_param("band_1_spectral_tilt",tilt)
-                          readback={n:value(n) for n in ("band_1_dynamics_enabled","band_1_spectral_enabled","band_1_spectral_density","band_1_spectral_tilt","band_1_threshold","band_1_dynamics_auto","band_1_dynamic_range","band_1_q")}
-                          y=render(x,sr,buf)
-                          gains={str(f):measure(x,y,sr,f) for f in freqs}
-                          m={"mode":label,"sr":sr,"buffer":buf,"density":density,"tilt":tilt,"readback":readback,"gain_db":gains,"input_peak":float(np.max(np.abs(x))),"output_peak":float(np.max(np.abs(y))),"lr_delta":float(np.max(np.abs(y[0]-y[1])))}
-                          status["measurements"].append(m)
-                          save()
-                          print("SPECTRAL_PROBE",json.dumps(m),flush=True)
-              baselines=[m for m in status["measurements"] if m["mode"]=="baseline"]
-              baseline_ok=all(max(abs(g) for g in m["gain_db"].values())<0.25 for m in baselines)
-              status["baseline_checks"]={"passed":sum(max(abs(g) for g in m["gain_db"].values())<0.25 for m in baselines),"total":len(baselines)}
-              status["audio_processing_status"]="spectral_characterization_completed" if baseline_ok else "baseline_unexpected"
+              status["scope"]="Static EQ stereo routing; independently measured complex transfer matrices with L-only, R-only, correlated and anticorrelated inputs."
+              set_param("band_1_gain",6.0)
+              set_param("band_1_dynamics_enabled",False)
+              set_param("band_1_spectral_enabled",False)
+              candidates={}
+              for name,p in fx.parameters.items():
+                  if name.startswith("band_1_") and any(k in name for k in ("stereo","placement","channel","speaker")):
+                      candidates[name]=[str(v) for v in (p.valid_values or [])]
+              status["routing_schema"]=candidates
               save()
-              if not baseline_ok: raise RuntimeError("Baseline response not neutral")
-              print("SPECTRAL_CHARACTERIZED",len(status["measurements"]),len(baselines),flush=True)
+              def normalize(s):
+                  return "".join(c for c in s.lower() if c.isalnum())
+              aliases={"stereo":"stereo","left":"left","right":"right","mid":"mid","side":"side","midonly":"mid","sideonly":"side","leftonly":"left","rightonly":"right"}
+              names=[n for n,opts in candidates.items() if {"stereo","left","right","mid","side"}.issubset({aliases.get(normalize(o),"") for o in opts})]
+              if len(names)!=1: raise RuntimeError("Cannot identify unique stereo placement parameter: "+str(candidates))
+              name=names[0]
+              status["routing_parameter"]=name
+              modes={aliases[normalize(v)]:v for v in candidates[name] if normalize(v) in aliases}
+              G=10**(6/20)
+              I=np.eye(2)
+              expected={"stereo":G*I,"left":np.diag([G,1]),"right":np.diag([1,G]),"mid":I+(G-1)*np.array([[.5,.5],[.5,.5]]),"side":I+(G-1)*np.array([[.5,-.5],[-.5,.5]])}
+              vectors={"left_only":[1,0],"right_only":[0,1],"mid_only":[1,1],"side_only":[1,-1]}
+              for sr in (44100,48000):
+                  t=np.arange(sr*3,dtype=np.float64)/sr
+                  tone=(.05*np.sin(2*np.pi*1000*t)).astype(np.float32)
+                  ref=np.exp(-2j*np.pi*1000*np.arange(sr)/sr)
+                  denominator=np.dot(tone[-sr:],ref)
+                  for buf in (64,256):
+                      for mode,label in modes.items():
+                          actual=set_param(name,label)
+                          for key,vec in vectors.items():
+                              x=np.ascontiguousarray(np.asarray(vec,dtype=np.float32)[:,None]*tone[None,:])
+                              y=np.asarray(fx(x,sr,buffer_size=buf,reset=True))
+                              if y.shape!=x.shape or not np.isfinite(y).all(): raise RuntimeError("Invalid PCM")
+                              z=np.asarray([np.dot(ch[-sr:],ref)/denominator for ch in y])
+                              target=expected[mode]@np.asarray(vec)
+                              err=float(np.max(np.abs(z-target)))
+                              m={"sr":sr,"buffer":buf,"mode":mode,"readback":actual,"input":key,"output_real":z.real.tolist(),"output_imag":z.imag.tolist(),"expected":target.tolist(),"complex_error":err,"passed":err<.025 and actual==label}
+                              status["measurements"].append(m)
+                              save()
+                              print("ROUTING_PROBE",json.dumps(m),flush=True)
+              checks=[m["passed"] for m in status["measurements"]]
+              status["checks"]={"passed":sum(checks),"total":len(checks)}
+              status["audio_processing_status"]="routing_verified" if checks and all(checks) and len(checks)==80 else "routing_unexpected"
+              save()
+              if status["audio_processing_status"]!="routing_verified": raise RuntimeError("Routing matrix qualification not satisfied")
+              print("ROUTING_MATRIX_VERIFIED",len(checks),max(m["complex_error"] for m in status["measurements"]),flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -147,6 +155,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prism-audit141-spectral-evidence
+          name: prism-audit142-stereo-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
