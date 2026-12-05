@@ -1,0 +1,137 @@
+name: APEX Prism EQ Audit 145.2 native renderer
+on:
+  push:
+    branches: [lab/apex-prism-eq-reference-20261204]
+    paths: ['.github/workflows/apex-prism-native-renderer-145-2.yml']
+permissions:
+  contents: read
+jobs:
+  native-fir:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile native FIR and independent hybrid prototype
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $d=Join-Path $env:RUNNER_TEMP 'prism-fir'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $base='https://raw.githubusercontent.com/1993velezpadilla-source/apex/2fefa5b8af5f3950aa71ac5edb2d6dd5fa2f0a30/My%20DAW/DAW_Core/Source/ParametricEQCore/'
+          foreach($n in @('ParametricEQEngine.h','ParametricEQBiquad.h','ParametricEQTypes.h','ParametricEQLinearPhase.h','ParametricEQResponseCore.h','ParametricEQCompactFIR.h','ParametricEQCompactFIRMailbox.h','ParametricEQCompactFIRRenderer.h')) {
+            Invoke-WebRequest -Uri ($base+$n) -OutFile (Join-Path $d $n)
+          }
+          @'
+          #include "ParametricEQCompactFIRRenderer.h"
+          #include <chrono>
+          #include <vector>
+          #include <memory>
+          #include <random>
+          #include <iostream>
+          #include <iomanip>
+          #include <algorithm>
+          #include <cstdlib>
+          #include <new>
+          #include <atomic>
+          #include <thread>
+          using namespace APEX::ParametricEQ;
+          using C=std::complex<double>;
+          using Clock=std::chrono::steady_clock;
+          static thread_local bool watched=false;
+          static thread_local size_t allocations=0,deallocations=0;
+          void* operator new(size_t n){if(watched)++allocations;if(void* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
+          void* operator new[](size_t n){return ::operator new(n);}
+          void operator delete(void* p) noexcept{if(p&&watched)++deallocations;std::free(p);}
+          void operator delete[](void* p) noexcept{::operator delete(p);}
+          void operator delete(void* p,size_t) noexcept{::operator delete(p);}
+          void operator delete[](void* p,size_t) noexcept{::operator delete(p);}
+          struct DirectBank {
+           std::array<LinearPhaseConvolverChannel,4> c{};
+           const LinearPhaseKernels* k=nullptr;
+           void bind(const LinearPhaseKernels& v){k=&v;for(auto& x:c)x.reset();}
+           void render(const float* l,const float* r,float* ol,float* orr,int n){
+            std::array<float,512> tl{},tr{};
+            std::copy_n(l,n,ol);c[0].processBlock(ol,n,k->ll.data());
+            if(!r)return;
+            std::copy_n(r,n,orr);c[3].processBlock(orr,n,k->rr.data());
+            if(k->hasCrossfeed){
+             std::copy_n(r,n,tl.data());std::copy_n(l,n,tr.data());
+             c[1].processBlock(tl.data(),n,k->lr.data());c[2].processBlock(tr.data(),n,k->rl.data());
+             for(int i=0;i<n;++i){ol[i]+=tl[i];orr[i]+=tr[i];}
+            }
+           }
+          };
+          template<int P> bool test(int sr,bool stereo,const std::array<std::unique_ptr<LinearPhaseKernels>,3>& kernels){
+           constexpr int fade=2051,B=512,blocks=256;
+           auto renderer=std::make_unique<CompactFirRenderer<P>>(fade);
+           auto oracle=std::make_unique<std::array<DirectBank,2>>();
+           std::array<float,B> l{},r{},a{},b{},dl{},dr{},nl{},nr{};
+           l[0]=.5f;
+           bool ok=!renderer->process(l.data(),stereo?r.data():nullptr,1)&&l[0]==.5f;
+           ok&=renderer->publish(*kernels[0],0);
+           (*oracle)[0].bind(*kernels[0]);
+           int current=0,pending=-1,active=0,position=0,transitions=0;
+           std::mt19937 rng(42);std::uniform_real_distribution<float> u(-.2f,.2f);
+           const int sizes[]={1,17,63,64,65,127,128,129,255,256,257,512};
+           size_t count=0;double error=0,maxUs=0,maxRatio=0;allocations=deallocations=0;
+           for(int block=0;block<blocks;++block){
+            int n=sizes[block%12];
+            if(block>0&&block<=192&&block%32==0){
+             int gen=block/32;ok&=pending<0&&renderer->publish(*kernels[gen%3],gen);
+             pending=gen;position=0;(*oracle)[1-active].bind(*kernels[gen%3]);
+            }
+            for(int i=0;i<n;++i){l[i]=block<224?u(rng):0;r[i]=block<224?u(rng):0;}
+            a=l;b=r;
+            auto t=Clock::now();watched=true;
+            bool rendered=renderer->process(a.data(),stereo?b.data():nullptr,n);
+            watched=false;
+            double us=std::chrono::duration<double,std::micro>(Clock::now()-t).count();
+            maxUs=std::max(maxUs,us);maxRatio=std::max(maxRatio,us/(1e6*n/sr));ok&=rendered;
+            for(int off=0;off<n;){
+             int k=n-off;if(pending>=0)k=std::min(k,fade-position);
+             (*oracle)[active].render(l.data()+off,stereo?r.data()+off:nullptr,dl.data()+off,dr.data()+off,k);
+             if(pending>=0){
+              (*oracle)[1-active].render(l.data()+off,stereo?r.data()+off:nullptr,nl.data()+off,nr.data()+off,k);
+              for(int i=0;i<k;++i){float mix=float(position+i)/fade;dl[off+i]+=mix*(nl[off+i]-dl[off+i]);if(stereo)dr[off+i]+=mix*(nr[off+i]-dr[off+i]);}
+              position+=k;if(position==fade){current=pending;pending=-1;active=1-active;++transitions;}
+             }
+             off+=k;
+            }
+            for(int i=0;i<n;++i){ok&=std::isfinite(a[i]);error=std::max(error,std::abs(double(a[i])-dl[i]));++count;if(stereo){ok&=std::isfinite(b[i]);error=std::max(error,std::abs(double(b[i])-dr[i]));++count;}}
+            ok&=renderer->generation()==static_cast<std::uint64_t>(current)&&renderer->transitioning()==(pending>=0);
+           }
+           ok&=transitions==6&&renderer->transitions()==6&&error<=2e-6&&allocations==0&&deallocations==0&&renderer->latencySamples()==2047;
+           std::cout<<"{\"sr\":"<<sr<<",\"partition\":"<<P<<",\"channels\":"<<(stereo?2:1)<<",\"samples\":"<<count<<",\"callbacks\":"<<blocks<<",\"transitions\":"<<transitions<<",\"max_error\":"<<error<<",\"new_calls\":"<<allocations<<",\"delete_calls\":"<<deallocations<<",\"max_callback_us\":"<<maxUs<<",\"max_budget_ratio\":"<<maxRatio<<",\"passed\":"<<(ok?"true":"false")<<"}"<<std::endl;
+           return ok;
+          }
+          int main(){std::cout<<std::setprecision(12);bool ok=true;
+           for(int sr:{44100,48000}){
+            std::array<std::unique_ptr<LinearPhaseKernels>,3> kernels;
+            for(int i=0;i<3;++i){
+             kernels[i]=std::make_unique<LinearPhaseKernels>();std::array<BandSettings,kMaxBands> bands{};
+             bands[0].enabled=true;bands[0].gainDb=i==1?-9:6;bands[0].frequencyHz=1000+i*2500;bands[0].q=1;
+             bands[0].placement=i==0?ChannelPlacement::Stereo:i==1?ChannelPlacement::Mid:ChannelPlacement::Side;
+             LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*kernels[i]);
+            }
+            for(bool stereo:{false,true}){ok&=test<64>(sr,stereo,kernels);ok&=test<128>(sr,stereo,kernels);}
+           }
+           return ok?0:1;
+          }
+          '@ | Set-Content -Encoding utf8 (Join-Path $d 'probe.cpp')
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+          Push-Location $d
+          try {
+            cl.exe /nologo /std:c++17 /O2 /EHsc probe.cpp /Fe:fir-probe.exe /link /STACK:8388608
+            if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
+            & .\fir-probe.exe | Tee-Object -FilePath results.jsonl
+            if ($LASTEXITCODE -ne 0) { throw 'FIR native renderer equivalence failed' }
+            Write-Host 'FIR_NATIVE_RENDERER_VERIFIED'
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-audit145-2-renderer-evidence
+          path: ${{ runner.temp }}/prism-fir/results.jsonl
+          if-no-files-found: warn
