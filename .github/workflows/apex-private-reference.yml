@@ -110,9 +110,12 @@ jobs:
                       if len(manual)==1: set_param(name,manual[0])
                       elif "auto" in name: set_param(name,False)
               set_param("band_1_gain",0.0)
+              status["dynamics_mode_readback"]=set_param("band_1_dynamics_auto","Dynamics Manual")
+              status["attack_readback"]=set_param("band_1_attack",50.0)
+              status["release_readback"]=set_param("band_1_release",50.0)
               set_param("band_1_dynamics_enabled",True)
               set_param("band_1_spectral_enabled",False)
-              status["threshold_readback"]=set_param(threshold_name,-24.0)
+              status["threshold_readback"]=set_param(threshold_name,"-24.0 dB")
               status["range_readback"]=set_param(range_name,-6.0)
               status["measurements"]=[]
               status["timing"]=[]
@@ -135,7 +138,7 @@ jobs:
                       for dr in (-6.0,6.0):
                           set_param(range_name,dr)
                           for threshold in (-36.0,-24.0,-12.0):
-                              set_param(threshold_name,threshold)
+                              set_param(threshold_name,f"{threshold:.1f} dB")
                               levels=(-48,-36,-24,-12,-6)
                               x=tone(sr,levels)
                               y=process(x,sr,buf)
@@ -145,7 +148,7 @@ jobs:
                               save()
                               print("DYNAMIC_PROBE",json.dumps(m),flush=True)
                       set_param(range_name,-6.0)
-                      set_param(threshold_name,-24.0)
+                      set_param(threshold_name,"-24.0 dB")
                       x=tone(sr,(-48,-6,-48),seconds=3)
                       y=process(x,sr,buf)
                       w=round(sr*.01)
