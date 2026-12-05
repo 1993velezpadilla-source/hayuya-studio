@@ -109,14 +109,14 @@ jobs:
               status["status"]="default_audio_rendered"
               save()
               print("REFERENCE_DEFAULT_AUDIO_RENDERED",flush=True)
-              for k,want in [("style","Clean"),("threshold",-24),("ratio",4),("knee",0),("range",60),("attack",10),("release",120),("hold",0),("auto_release",False),("auto_gain",False),("lookahead_enabled",False)]:
+              for k,want in [("style","Clean"),("threshold",-24),("ratio","4.00:1"),("knee",0),("range",60),("attack",10),("release",120),("hold",0),("auto_release",False),("auto_gain",False),("lookahead_enabled",False),("lookahead",0),("wet_gain",0),("dry_gain","-inf"),("mix",100),("input_level",0),("output_level",0),("oversampling","Off"),("side_chain_low_enabled",False),("side_chain_mid_enabled",False),("side_chain_high_enabled",False),("side_chain_input","Plug-in Input"),("side_chain_level",0),("stereo_link","100%"),("bypass","Not Bypassed"),("host_bypass","Not Bypassed")]:
                   set_checked(fx,k,want)
               (out/"matched-parameters.json").write_text(json.dumps(snapshot(fx),indent=2),encoding="utf-8")
               status["active_probe"]=render("reference-clean-active")
               save()
               if not -65<status["active_probe"]["loud_db"]<-3:
                   raise ValueError("Active compression canary failed")
-              set_checked(fx,"ratio",1)
+              set_checked(fx,"ratio","1.00:1")
               status["unity_probe"]=render("reference-clean-unity")
               save()
               if abs(status["unity_probe"]["loud_db"])>0.15:
