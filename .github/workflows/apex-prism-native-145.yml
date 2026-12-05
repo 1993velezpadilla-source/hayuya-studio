@@ -1,0 +1,94 @@
+name: APEX Prism EQ Audit 145 native header
+on:
+  push:
+    branches: [lab/apex-prism-eq-reference-20261204]
+    paths: ['.github/workflows/apex-prism-native-145.yml']
+permissions:
+  contents: read
+jobs:
+  native-fir:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile native FIR and independent hybrid prototype
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $d=Join-Path $env:RUNNER_TEMP 'prism-fir'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $base='https://raw.githubusercontent.com/1993velezpadilla-source/apex/3362498de303bc68f97b1fa9400ba2a37b4f0011/My%20DAW/DAW_Core/Source/ParametricEQCore/'
+          foreach($n in @('ParametricEQEngine.h','ParametricEQBiquad.h','ParametricEQTypes.h','ParametricEQLinearPhase.h','ParametricEQResponseCore.h','ParametricEQCompactFIR.h')) {
+            Invoke-WebRequest -Uri ($base+$n) -OutFile (Join-Path $d $n)
+          }
+          @'
+          #include "ParametricEQCompactFIR.h"
+          #include <chrono>
+          #include <vector>
+          #include <memory>
+          #include <random>
+          #include <iostream>
+          #include <iomanip>
+          #include <algorithm>
+          #include <cstdlib>
+          #include <new>
+          using namespace APEX::ParametricEQ;
+          using C=std::complex<double>;
+          using Clock=std::chrono::steady_clock;
+          static bool watched=false;
+          static size_t allocations=0,deallocations=0;
+          void* operator new(size_t n){if(watched)++allocations;if(void* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
+          void* operator new[](size_t n){return ::operator new(n);}
+          void operator delete(void* p) noexcept{if(p&&watched)++deallocations;std::free(p);}
+          void operator delete[](void* p) noexcept{::operator delete(p);}
+          void operator delete(void* p,size_t) noexcept{::operator delete(p);}
+          void operator delete[](void* p,size_t) noexcept{::operator delete(p);}
+          template<int P> bool test(int sr,const std::array<std::unique_ptr<LinearPhaseKernels>,3>& kernels){
+           std::array<std::unique_ptr<const CompactFirPlan<P>>,3> plans;for(int k=0;k<3;++k)plans[k]=std::make_unique<const CompactFirPlan<P>>(kernels[k]->ll.data());
+           auto state=std::make_unique<CompactFirState<P>>();auto direct=std::make_unique<LinearPhaseConvolverChannel>();
+           std::mt19937 rng(42);std::uniform_real_distribution<float> u(-.2f,.2f);
+           constexpr int S=8192,G=24;
+           std::vector<float> input(S),a(S),b(S);
+           size_t count=0;double error=0,maxBind=0;bool finite=true;
+           allocations=deallocations=0;
+           for(int generation=0;generation<G;++generation){
+            int k=generation%3;
+            for(int i=0;i<S;++i)input[i]=i<4096?u(rng):0;
+            if(generation%3==0){std::fill(input.begin(),input.end(),0);input[generation%129]=1;}
+            a=input;b=input;
+            direct->reset();
+            auto start=Clock::now();watched=true;state->bind(*plans[k]);watched=false;
+            maxBind=std::max(maxBind,std::chrono::duration<double,std::micro>(Clock::now()-start).count());
+            for(int i=0;i<S;){int n=std::min(S-i,1+int(rng()%257));direct->processBlock(a.data()+i,n,kernels[k]->ll.data());watched=true;state->process(b.data()+i,n);watched=false;i+=n;}
+            for(int i=0;i<S;++i){finite&=std::isfinite(a[i])&&std::isfinite(b[i]);error=std::max(error,std::abs(double(a[i])-b[i]));++count;}
+           }
+           bool ok=finite&&error<=2e-6&&allocations==0&&deallocations==0&&sizeof(CompactFirPlan<P>)<=70000&&sizeof(CompactFirState<P>)<=70000;
+           std::cout<<"{\"sr\":"<<sr<<",\"partition\":"<<P<<",\"generations\":"<<G<<",\"samples\":"<<count<<",\"max_error\":"<<error<<",\"new_calls\":"<<allocations<<",\"delete_calls\":"<<deallocations<<",\"max_bind_us\":"<<maxBind<<",\"plan_bytes\":"<<sizeof(CompactFirPlan<P>)<<",\"state_bytes\":"<<sizeof(CompactFirState<P>)<<",\"passed\":"<<(ok?"true":"false")<<"}"<<std::endl;
+           return ok;
+          }
+          int main(){std::cout<<std::setprecision(12);bool ok=true;
+           for(int sr:{44100,48000}){
+            std::array<std::unique_ptr<LinearPhaseKernels>,3> kernels;
+            for(int i=0;i<3;++i){kernels[i]=std::make_unique<LinearPhaseKernels>();std::array<BandSettings,kMaxBands> bands{};bands[0].enabled=true;bands[0].gainDb=i==0?6:i==1?-9:0;bands[0].frequencyHz=1000+i*2500;bands[0].q=1;LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*kernels[i]);}
+            ok&=test<64>(sr,kernels);ok&=test<128>(sr,kernels);
+           }
+           return ok?0:1;
+          }
+          '@ | Set-Content -Encoding utf8 (Join-Path $d 'probe.cpp')
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+          Push-Location $d
+          try {
+            cl.exe /nologo /std:c++17 /O2 /EHsc probe.cpp /Fe:fir-probe.exe /link /STACK:8388608
+            if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
+            & .\fir-probe.exe | Tee-Object -FilePath results.jsonl
+            if ($LASTEXITCODE -ne 0) { throw 'FIR native header equivalence failed' }
+            Write-Host 'FIR_NATIVE_HEADER_VERIFIED'
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-audit145-native-evidence
+          path: ${{ runner.temp }}/prism-fir/results.jsonl
+          if-no-files-found: warn
