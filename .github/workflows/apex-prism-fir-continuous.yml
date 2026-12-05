@@ -1,0 +1,166 @@
+name: APEX Prism EQ Audit 144.8 continuous FIR
+on:
+  push:
+    branches: [lab/apex-prism-eq-reference-20261204]
+    paths: ['.github/workflows/apex-prism-fir-continuous.yml']
+permissions:
+  contents: read
+jobs:
+  native-fir:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile native FIR and independent hybrid prototype
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $d=Join-Path $env:RUNNER_TEMP 'prism-fir'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $base='https://raw.githubusercontent.com/1993velezpadilla-source/apex/1667dac2ee917ec2e3b533e6392a8ffcbdf60615/My%20DAW/DAW_Core/Source/ParametricEQCore/'
+          foreach($n in @('ParametricEQEngine.h','ParametricEQBiquad.h','ParametricEQTypes.h','ParametricEQLinearPhase.h','ParametricEQResponseCore.h')) {
+            Invoke-WebRequest -Uri ($base+$n) -OutFile (Join-Path $d $n)
+          }
+          @'
+          #include "ParametricEQLinearPhase.h"
+          #include <chrono>
+          #include <vector>
+          #include <memory>
+          #include <random>
+          #include <iostream>
+          #include <iomanip>
+          #include <algorithm>
+          #include <cstdlib>
+          #include <new>
+          #include <atomic>
+          #include <thread>
+          using namespace APEX::ParametricEQ;
+          using C=std::complex<double>;
+          using Clock=std::chrono::steady_clock;
+          static thread_local bool watched=false;
+          static thread_local size_t allocations=0,deallocations=0;
+          void* operator new(size_t n){if(watched)++allocations;if(void* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
+          void* operator new[](size_t n){return ::operator new(n);}
+          void operator delete(void* p) noexcept{if(p&&watched)++deallocations;std::free(p);}
+          void operator delete[](void* p) noexcept{::operator delete(p);}
+          void operator delete(void* p,size_t) noexcept{::operator delete(p);}
+          void operator delete[](void* p,size_t) noexcept{::operator delete(p);}
+          template<int P> struct Prepared {
+           static constexpr int N=2*P,K=(kLinearPhaseKernelLength-P+P-1)/P;
+           using Frame=std::array<C,N>;
+           using Half=std::array<C,P+1>;
+           std::array<Half,K> h{};
+           std::array<C,N/2> w{};
+           std::array<double,P> head{};
+           void fft(Frame& a,bool inv) const noexcept {
+            for(int i=1,j=0;i<N;++i){int b=N>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j)std::swap(a[i],a[j]);}
+            for(int len=2;len<=N;len*=2)for(int base=0;base<N;base+=len)for(int j=0;j<len/2;++j){C v=a[base+j+len/2]*(inv?std::conj(w[j*N/len]):w[j*N/len]),u=a[base+j];a[base+j]=u+v;a[base+j+len/2]=u-v;}
+            if(inv)for(auto& v:a)v/=N;
+           }
+           explicit Prepared(const double* kernel){
+            for(int i=0;i<N/2;++i)w[i]=std::polar(1.0,-2*kPi*i/N);
+            for(int i=0;i<P;++i)head[i]=kernel[i];
+            for(int k=0;k<K;++k){Frame full{};for(int i=0;i<P;++i){int j=P+k*P+i;full[i]=j<kLinearPhaseKernelLength?kernel[j]:0.0;}fft(full,false);std::copy_n(full.begin(),P+1,h[k].begin());}
+           }
+          };
+          template<int P> class State {
+           using Plan=Prepared<P>;using Frame=typename Plan::Frame;
+           const Plan* plan=nullptr;
+           std::array<typename Plan::Half,Plan::K> x{};
+           std::array<double,P> delay{},block{},tail{},overlap{};
+           int pos=0,ring=0;
+           void finish() noexcept{
+            Frame full{};for(int i=0;i<P;++i)full[i]=block[i];plan->fft(full,false);std::copy_n(full.begin(),P+1,x[ring].begin());
+            Frame sum{};for(int k=0;k<Plan::K;++k){const auto& v=x[(ring+Plan::K-k)%Plan::K];for(int i=0;i<=P;++i)sum[i]+=plan->h[k][i]*v[i];}
+            sum[0]=C(sum[0].real(),0);sum[P]=C(sum[P].real(),0);for(int i=1;i<P;++i)sum[Plan::N-i]=std::conj(sum[i]);
+            plan->fft(sum,true);
+            for(int i=0;i<P;++i){tail[i]=sum[i].real()+overlap[i];overlap[i]=sum[i+P].real();}
+            ring=(ring+1)%Plan::K;
+           }
+          public:
+           void bind(const Plan& p) noexcept{plan=&p;for(auto& a:x)a.fill({});delay.fill(0);block.fill(0);tail.fill(0);overlap.fill(0);pos=ring=0;}
+           void process(float* a,int n) noexcept{
+            for(int i=0;i<n;++i){double v=std::isfinite(a[i])?a[i]:0.0;delay[pos]=block[pos]=v;double y=tail[pos];for(int j=0;j<P;++j)y+=plan->head[j]*delay[(pos-j+P)&(P-1)];a[i]=std::isfinite(y)?static_cast<float>(y):0.0f;if(++pos==P){finish();pos=0;}}
+           }
+          };
+          template<int P> bool test(int sr,const std::array<std::unique_ptr<LinearPhaseKernels>,3>& kernels){
+           using Plan=Prepared<P>;
+           constexpr int slots=3,G=12,B=128,blocks=512,fade=2048;
+           struct Slot {std::atomic<int> ready{0};std::unique_ptr<const Plan> plan;int generation=-1;};
+           std::array<Slot,slots> mailbox{};
+           mailbox[0].plan=std::make_unique<const Plan>(kernels[0]->ll.data());mailbox[0].generation=0;mailbox[0].ready.store(1);
+           std::array<std::unique_ptr<State<P>>,2> state;std::array<std::unique_ptr<LinearPhaseConvolverChannel>,2> direct;
+           for(int i=0;i<2;++i){state[i]=std::make_unique<State<P>>();direct[i]=std::make_unique<LinearPhaseConvolverChannel>();direct[i]->reset();}
+           state[0]->bind(*mailbox[0].plan);
+           std::atomic<int> completed{0};std::atomic<bool> stop{false},failed{false};
+           std::thread worker([&]{try{for(int g=1;g<=G;++g){
+             auto& s=mailbox[g%slots];
+             while((s.ready.load(std::memory_order_acquire)!=0||completed.load(std::memory_order_acquire)<8*g)&&!stop.load(std::memory_order_acquire))std::this_thread::yield();
+             if(stop.load(std::memory_order_acquire))return;
+             if(g%3==0)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+             s.plan=std::make_unique<const Plan>(kernels[g%3]->ll.data());s.generation=g;s.ready.store(1,std::memory_order_release);
+           }}catch(...){failed.store(true,std::memory_order_release);}});
+           std::mt19937 rng(42);std::uniform_real_distribution<float> u(-.2f,.2f);
+           std::array<float,B> in{},a{},b{},nextA{},nextB{};
+           int current=0,next=-1,active=0,mix=0,adoptions=0,misses=0,transitions=0,held=0;
+           bool ordered=true,finite=true,lockfree=true;for(auto& s:mailbox)lockfree&=s.ready.is_lock_free();
+           double error=0,maxCallback=0,maxAdopt=0;size_t count=0;allocations=deallocations=0;
+           for(int block=0;block<blocks;++block){
+            for(auto& v:in)v=block<blocks-40?u(rng):0;
+            a=in;b=in;nextA=in;nextB=in;
+            int oldGen=current,oldState=active,adopted=-1,fadeStart=mix,other=1-active;
+            auto begin=Clock::now();watched=true;
+            if(next<0&&current<G){
+             auto& s=mailbox[(current+1)%slots];
+             if(s.ready.load(std::memory_order_acquire)==1){
+              auto t=Clock::now();ordered&=s.generation==current+1;next=current+1;adopted=next;mix=0;fadeStart=0;
+              state[other]->bind(*s.plan);++adoptions;
+              maxAdopt=std::max(maxAdopt,std::chrono::duration<double,std::micro>(Clock::now()-t).count());
+             }else{++misses;++held;}
+            }
+            const int nextGen=next;
+            state[oldState]->process(a.data(),B);
+            if(nextGen>=0){
+             state[other]->process(nextA.data(),B);
+             for(int i=0;i<B;++i){float m=float(mix+i)/fade;a[i]+=m*(nextA[i]-a[i]);}
+             mix+=B;
+             if(mix==fade){mailbox[current%slots].ready.store(0,std::memory_order_release);current=next;active=other;next=-1;mix=0;++transitions;}
+            }
+            watched=false;maxCallback=std::max(maxCallback,std::chrono::duration<double,std::micro>(Clock::now()-begin).count());
+            if(adopted>=0)direct[other]->reset();
+            direct[oldState]->processBlock(b.data(),B,kernels[oldGen%3]->ll.data());
+            if(nextGen>=0){direct[other]->processBlock(nextB.data(),B,kernels[nextGen%3]->ll.data());for(int i=0;i<B;++i){float m=float(fadeStart+i)/fade;b[i]+=m*(nextB[i]-b[i]);}}
+            for(int i=0;i<B;++i){finite&=std::isfinite(a[i])&&std::isfinite(b[i]);error=std::max(error,std::abs(double(a[i])-b[i]));++count;}
+            completed.store(block+1,std::memory_order_release);
+           }
+           stop.store(true,std::memory_order_release);worker.join();
+           bool ok=!failed.load()&&ordered&&lockfree&&finite&&adoptions==G&&transitions==G&&held>=8&&error<=2e-6&&allocations==0&&deallocations==0;
+           std::cout<<"{\"sr\":"<<sr<<",\"partition\":"<<P<<",\"samples\":"<<count<<",\"callbacks\":"<<blocks<<",\"adoptions\":"<<adoptions<<",\"completed_crossfades\":"<<transitions<<",\"not_ready_callbacks\":"<<misses<<",\"max_error\":"<<error<<",\"new_calls\":"<<allocations<<",\"delete_calls\":"<<deallocations<<",\"max_callback_us\":"<<maxCallback<<",\"max_adopt_us\":"<<maxAdopt<<",\"budget_us\":"<<1e6*B/sr<<",\"passed\":"<<(ok?"true":"false")<<"}"<<std::endl;
+           return ok;
+          }
+          int main(){std::cout<<std::setprecision(12);bool ok=true;
+           for(int sr:{44100,48000}){
+            std::array<std::unique_ptr<LinearPhaseKernels>,3> kernels;
+            for(int i=0;i<3;++i){kernels[i]=std::make_unique<LinearPhaseKernels>();std::array<BandSettings,kMaxBands> bands{};bands[0].enabled=true;bands[0].gainDb=i==0?6:i==1?-9:0;bands[0].frequencyHz=1000+i*2500;bands[0].q=1;LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*kernels[i]);}
+            ok&=test<64>(sr,kernels);ok&=test<128>(sr,kernels);
+           }
+           return ok?0:1;
+          }
+          '@ | Set-Content -Encoding utf8 (Join-Path $d 'probe.cpp')
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+          Push-Location $d
+          try {
+            cl.exe /nologo /std:c++17 /O2 /EHsc probe.cpp /Fe:fir-probe.exe /link /STACK:8388608
+            if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
+            & .\fir-probe.exe | Tee-Object -FilePath results.jsonl
+            if ($LASTEXITCODE -ne 0) { throw 'FIR continuous equivalence failed' }
+            Write-Host 'FIR_CONTINUOUS_VERIFIED'
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-audit144-8-continuous-evidence
+          path: ${{ runner.temp }}/prism-fir/results.jsonl
+          if-no-files-found: warn
