@@ -1,0 +1,150 @@
+name: APEX Prism EQ Audit 144.5 FIR publication
+on:
+  push:
+    branches: [lab/apex-prism-eq-reference-20261204]
+    paths: ['.github/workflows/apex-prism-fir-publication.yml']
+permissions:
+  contents: read
+jobs:
+  native-fir:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile native FIR and independent hybrid prototype
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $d=Join-Path $env:RUNNER_TEMP 'prism-fir'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $base='https://raw.githubusercontent.com/1993velezpadilla-source/apex/1667dac2ee917ec2e3b533e6392a8ffcbdf60615/My%20DAW/DAW_Core/Source/ParametricEQCore/'
+          foreach($n in @('ParametricEQEngine.h','ParametricEQBiquad.h','ParametricEQTypes.h','ParametricEQLinearPhase.h','ParametricEQResponseCore.h')) {
+            Invoke-WebRequest -Uri ($base+$n) -OutFile (Join-Path $d $n)
+          }
+          @'
+          #include "ParametricEQLinearPhase.h"
+          #include <chrono>
+          #include <vector>
+          #include <memory>
+          #include <random>
+          #include <iostream>
+          #include <iomanip>
+          #include <algorithm>
+          #include <cstdlib>
+          #include <new>
+          #include <atomic>
+          #include <thread>
+          using namespace APEX::ParametricEQ;
+          using C=std::complex<double>;
+          using Clock=std::chrono::steady_clock;
+          static thread_local bool watched=false;
+          static thread_local size_t allocations=0,deallocations=0;
+          void* operator new(size_t n){if(watched)++allocations;if(void* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
+          void* operator new[](size_t n){return ::operator new(n);}
+          void operator delete(void* p) noexcept{if(p&&watched)++deallocations;std::free(p);}
+          void operator delete[](void* p) noexcept{::operator delete(p);}
+          void operator delete(void* p,size_t) noexcept{::operator delete(p);}
+          void operator delete[](void* p,size_t) noexcept{::operator delete(p);}
+          template<int P> struct Prepared {
+           static constexpr int N=2*P,K=(kLinearPhaseKernelLength-P+P-1)/P;
+           using Frame=std::array<C,N>;
+           std::array<Frame,K> h{};
+           std::array<C,N/2> w{};
+           std::array<double,P> head{};
+           void fft(Frame& a,bool inv) const noexcept {
+            for(int i=1,j=0;i<N;++i){int b=N>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j)std::swap(a[i],a[j]);}
+            for(int len=2;len<=N;len*=2)for(int base=0;base<N;base+=len)for(int j=0;j<len/2;++j){C v=a[base+j+len/2]*(inv?std::conj(w[j*N/len]):w[j*N/len]),u=a[base+j];a[base+j]=u+v;a[base+j+len/2]=u-v;}
+            if(inv)for(auto& v:a)v/=N;
+           }
+           explicit Prepared(const double* kernel){
+            for(int i=0;i<N/2;++i)w[i]=std::polar(1.0,-2*kPi*i/N);
+            for(int i=0;i<P;++i)head[i]=kernel[i];
+            for(int k=0;k<K;++k){for(int i=0;i<P;++i){int j=P+k*P+i;h[k][i]=j<kLinearPhaseKernelLength?kernel[j]:0.0;}fft(h[k],false);}
+           }
+          };
+          template<int P> class State {
+           using Plan=Prepared<P>;using Frame=typename Plan::Frame;
+           const Plan* plan=nullptr;
+           std::array<Frame,Plan::K> x{};
+           std::array<double,P> delay{},block{},tail{},overlap{};
+           int pos=0,ring=0;
+           void finish() noexcept{
+            auto& cur=x[ring];cur.fill({});for(int i=0;i<P;++i)cur[i]=block[i];plan->fft(cur,false);
+            Frame sum{};for(int k=0;k<Plan::K;++k){const auto& v=x[(ring+Plan::K-k)%Plan::K];for(int i=0;i<Plan::N;++i)sum[i]+=plan->h[k][i]*v[i];}
+            plan->fft(sum,true);
+            for(int i=0;i<P;++i){tail[i]=sum[i].real()+overlap[i];overlap[i]=sum[i+P].real();}
+            ring=(ring+1)%Plan::K;
+           }
+          public:
+           void bind(const Plan& p) noexcept{plan=&p;for(auto& a:x)a.fill({});delay.fill(0);block.fill(0);tail.fill(0);overlap.fill(0);pos=ring=0;}
+           void process(float* a,int n) noexcept{
+            for(int i=0;i<n;++i){double v=std::isfinite(a[i])?a[i]:0.0;delay[pos]=block[pos]=v;double y=tail[pos];for(int j=0;j<P;++j)y+=plan->head[j]*delay[(pos-j+P)&(P-1)];a[i]=std::isfinite(y)?static_cast<float>(y):0.0f;if(++pos==P){finish();pos=0;}}
+           }
+          };
+          template<int P> bool test(int sr,const std::array<std::unique_ptr<LinearPhaseKernels>,3>& kernels){
+           using Plan=Prepared<P>;
+           constexpr int slots=3,G=48,S=8192;
+           struct Slot {std::atomic<int> ready{0};std::unique_ptr<const Plan> plan;int generation=-1;};
+           std::array<Slot,slots> mailbox{};
+           auto state=std::make_unique<State<P>>();auto direct=std::make_unique<LinearPhaseConvolverChannel>();
+           std::mt19937 rng(42);std::uniform_real_distribution<float> u(-.2f,.2f);
+           std::vector<float> input(S),a(S),b(S);
+           size_t count=0,misses=0;double error=0,maxAdopt=0;bool finite=true,ordered=true;
+           bool lockfree=true;for(auto& slot:mailbox)lockfree&=slot.ready.is_lock_free();
+           std::atomic<bool> failed{false};
+           std::thread worker([&]{
+            try{for(int g=0;g<G;++g){
+             auto& s=mailbox[g%slots];
+             while(s.ready.load(std::memory_order_acquire)!=0)std::this_thread::yield();
+             s.plan=std::make_unique<const Plan>(kernels[g%3]->ll.data());
+             s.generation=g;s.ready.store(1,std::memory_order_release);
+            }}catch(...){failed.store(true,std::memory_order_release);}
+           });
+           allocations=deallocations=0;
+           for(int g=0;g<G;++g){
+            auto& slot=mailbox[g%slots];
+            // Simulated host ticks outside the measured audio region. Never spin inside adoption.
+            while(slot.ready.load(std::memory_order_acquire)!=1&&!failed.load(std::memory_order_acquire)){++misses;std::this_thread::yield();}
+            if(failed.load(std::memory_order_acquire))break;
+            int k=g%3;ordered&=slot.generation==g;
+            for(int i=0;i<S;++i)input[i]=i<4096?u(rng):0;
+            if(g%3==0){std::fill(input.begin(),input.end(),0);input[g%129]=1;}
+            a=input;b=input;direct->reset();
+            auto t=Clock::now();watched=true;state->bind(*slot.plan);watched=false;
+            maxAdopt=std::max(maxAdopt,std::chrono::duration<double,std::micro>(Clock::now()-t).count());
+            for(int i=0;i<S;){int n=std::min(S-i,1+int(rng()%257));direct->processBlock(a.data()+i,n,kernels[k]->ll.data());watched=true;state->process(b.data()+i,n);watched=false;i+=n;}
+            // Consumer has finished all reads before allowing worker to recycle this slot.
+            slot.ready.store(0,std::memory_order_release);
+            for(int i=0;i<S;++i){finite&=std::isfinite(a[i])&&std::isfinite(b[i]);error=std::max(error,std::abs(double(a[i])-b[i]));++count;}
+           }
+           worker.join();
+           bool ok=!failed.load()&&ordered&&lockfree&&finite&&count==size_t(G)*S&&error<=2e-6&&allocations==0&&deallocations==0;
+           std::cout<<"{\"sr\":"<<sr<<",\"partition\":"<<P<<",\"generations\":"<<G<<",\"samples\":"<<count<<",\"max_error\":"<<error<<",\"new_calls\":"<<allocations<<",\"delete_calls\":"<<deallocations<<",\"max_adopt_us\":"<<maxAdopt<<",\"outside_callback_yields\":"<<misses<<",\"ordered\":"<<(ordered?"true":"false")<<",\"lockfree_flags\":"<<(lockfree?"true":"false")<<",\"passed\":"<<(ok?"true":"false")<<"}"<<std::endl;
+           return ok;
+          }
+          int main(){std::cout<<std::setprecision(12);bool ok=true;
+           for(int sr:{44100,48000}){
+            std::array<std::unique_ptr<LinearPhaseKernels>,3> kernels;
+            for(int i=0;i<3;++i){kernels[i]=std::make_unique<LinearPhaseKernels>();std::array<BandSettings,kMaxBands> bands{};bands[0].enabled=true;bands[0].gainDb=i==0?6:i==1?-9:0;bands[0].frequencyHz=1000+i*2500;bands[0].q=1;LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*kernels[i]);}
+            ok&=test<64>(sr,kernels);ok&=test<128>(sr,kernels);
+           }
+           return ok?0:1;
+          }
+          '@ | Set-Content -Encoding utf8 (Join-Path $d 'probe.cpp')
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+          Push-Location $d
+          try {
+            cl.exe /nologo /std:c++17 /O2 /EHsc probe.cpp /Fe:fir-probe.exe /link /STACK:8388608
+            if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
+            & .\fir-probe.exe | Tee-Object -FilePath results.jsonl
+            if ($LASTEXITCODE -ne 0) { throw 'FIR publication equivalence failed' }
+            Write-Host 'FIR_PUBLICATION_VERIFIED'
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-audit144-5-publication-evidence
+          path: ${{ runner.temp }}/prism-fir/results.jsonl
+          if-no-files-found: warn
