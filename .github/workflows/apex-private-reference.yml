@@ -1,4 +1,4 @@
-name: APEX Prism EQ Audit 137 audio qualification
+name: APEX Prism EQ Audit 138 filter shapes
 on:
   push:
     branches: [lab/apex-prism-eq-reference-20261204]
@@ -88,29 +88,56 @@ jobs:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
-              for sr in (44100,48000):
-                  for freq in (250,1000,4000):
-                      t=np.arange(sr*2,dtype=np.float64)/sr
-                      x=np.ascontiguousarray(np.tile((0.05*np.sin(2*np.pi*freq*t)).astype(np.float32),(2,1)))
-                      set_param("band_1_gain",0.0)
-                      actual0=value("band_1_gain")
-                      a=fx(x,sr,buffer_size=256,reset=True)
-                      g0=measure(x,a,sr,freq)
-                      set_param("band_1_gain",6.0)
-                      actual6=value("band_1_gain")
-                      b=fx(x,sr,buffer_size=256,reset=True)
-                      g6=measure(x,b,sr,freq)
-                      m={"sample_rate":sr,"frequency_hz":freq,"buffer_size":256,"baseline_gain_db":g0,"boosted_gain_db":g6,"delta_db":g6-g0,"gain_readback_baseline":actual0,"gain_readback_boosted":actual6,"output_peak":float(np.max(np.abs(b))),"output_rms":float(np.sqrt(np.mean(np.square(b.astype(np.float64))))),"channel_delta_max":float(np.max(np.abs(b[0]-b[1])))}
-                      status["measurements"].append(m)
-                      save()
-                      print("AUDIO_PROBE",json.dumps(m),flush=True)
-              centers=[m for m in status["measurements"] if m["frequency_hz"]==1000]
-              passed=all(abs(m["baseline_gain_db"])<=0.5 and abs(m["delta_db"]-6)<=0.75 and m["output_rms"]>1e-5 for m in centers)
-              status["audio_processing_status"]="verified_center_frequency_gain" if passed else "not_verified_unexpected_response"
+              shapes=list(fx.parameters["band_1_shape"].valid_values)
+              slopes=list(fx.parameters["band_1_slope"].valid_values)
+              status["shape_options"]=[str(s) for s in shapes]
+              status["slope_options"]=[str(s) for s in slopes]
+              status["default_slope"]=value("band_1_slope")
+              status["measurements"]=[]
               save()
-              if not passed:
-                  raise RuntimeError("Expected 6 dB center-frequency response not verified; no license workaround attempted")
-              print("AUDIO_CENTER_GAIN_VERIFIED",flush=True)
+              for shape in shapes:
+                  label=str(shape)
+                  set_param("band_1_shape",shape)
+                  key=label.lower().replace(" ","").replace("-","")
+                  cut=key in ("lowcut","highcut","highpass","lowpass")
+                  choices=[None]
+                  if cut:
+                      choices=[s for s in slopes if str(s).lower().split()[0] in ("12","24","48")]
+                      if not choices: choices=[None]
+                  for slope in choices:
+                      if slope is not None: set_param("band_1_slope",slope)
+                      gain=6.0 if key in ("bell","lowshelf","highshelf","tiltshelf","flattilt") else 0.0
+                      set_param("band_1_gain",gain)
+                      for sr in (44100,48000):
+                          gains={}
+                          max_lr=0.0
+                          for freq in (125,250,500,1000,2000,4000,8000):
+                              t=np.arange(sr*2,dtype=np.float64)/sr
+                              x=np.ascontiguousarray(np.tile((0.05*np.sin(2*np.pi*freq*t)).astype(np.float32),(2,1)))
+                              y=fx(x,sr,buffer_size=256,reset=True)
+                              gains[str(freq)]=measure(x,y,sr,freq)
+                              max_lr=max(max_lr,float(np.max(np.abs(y[0]-y[1]))))
+                          lo,mid,hi=gains["250"],gains["1000"],gains["4000"]
+                          check=None
+                          if key=="bell": check=abs(mid-6)<0.75 and mid>lo+2 and mid>hi+2
+                          elif key=="lowshelf": check=lo>hi+3
+                          elif key=="highshelf": check=hi>lo+3
+                          elif key in ("lowcut","highpass"): check=hi>lo+6
+                          elif key in ("highcut","lowpass"): check=lo>hi+6
+                          elif key=="notch": check=mid<min(lo,hi)-10
+                          elif key=="bandpass": check=mid>max(lo,hi)+6
+                          elif key=="allpass": check=max(abs(g) for g in gains.values())<0.75
+                          m={"shape":label,"shape_readback":value("band_1_shape"),"slope_readback":value("band_1_slope"),"gain_readback":value("band_1_gain"),"sample_rate":sr,"response_db":gains,"channel_delta_max":max_lr,"directional_check":check}
+                          status["measurements"].append(m)
+                          save()
+                          print("SHAPE_PROBE",json.dumps(m),flush=True)
+                  if cut: set_param("band_1_slope",status["default_slope"])
+              checks=[m["directional_check"] for m in status["measurements"] if m["directional_check"] is not None]
+              status["directional_checks"]={"passed":sum(checks),"total":len(checks)}
+              status["audio_processing_status"]="shape_matrix_verified" if checks and all(checks) else "shape_matrix_unexpected_response"
+              save()
+              if not checks or not all(checks): raise RuntimeError("One or more shape response checks failed")
+              print("SHAPE_MATRIX_VERIFIED",len(status["measurements"]),len(checks),flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -130,6 +157,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prism-audit137-audio-evidence
+          name: prism-audit138-shape-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
