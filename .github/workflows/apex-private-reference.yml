@@ -1,4 +1,4 @@
-name: APEX private REA Silver Windows load
+name: APEX private REA Silver sonic canary
 on:
   push:
     branches: [lab/apex-silver-reference-20261204]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   load-reference:
     runs-on: windows-2022
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - name: Download and verify exact owner-supplied VST3
         shell: pwsh
@@ -36,25 +36,85 @@ jobs:
           architecture: x64
       - name: REA Audio Windows host dependencies
         run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
-      - name: Instantiate VST3 using REA Audio host
+      - name: Verify normal audio processing using REA Audio host
         shell: pwsh
         run: |
           @'
           import os,pathlib,json,platform
+          import numpy as np
           import pedalboard as pb
           out=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-reference-evidence"
           status={"status":"load_attempted","platform":platform.platform(),"host":pb.__version__,"exact_binary_verified":True,"size_bytes":11493672,"sha256":"34dc07f577e2aeb955578ce04966d885cc51745fda871d5df28311f572fc6783","license_status":"not_independently_verified","sonic_processing":"not_attempted"}
           def save():
-              (out/"status.json").write_text(json.dumps(status,indent=2),encoding="utf-8")
+              (out/"status.json").write_text(json.dumps(status,indent=2,allow_nan=False),encoding="utf-8")
+          def snapshot(fx):
+              return {k:{"display":str(getattr(fx,k)),"raw":float(p.raw_value)} for k,p in fx.parameters.items()}
+          def new_fx():
+              fx=pb.load_plugin(os.environ["REFERENCE_VST3"],initialization_timeout=30)
+              if not fx.is_effect or fx.is_instrument or fx.name!="UADx LA-2A Silver Compressor":
+                  raise ValueError("Unexpected plugin identity or type")
+              return fx
+          def render(fx,rate):
+              t=np.arange(rate*6,dtype=np.float64)/rate
+              v=np.where((t>=1)&(t<4),0.65,0.025)*np.sin(2*np.pi*1000*t)
+              dry=np.stack([v,v]).astype(np.float32)
+              wet=np.asarray(fx.process(dry.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+              if wet.shape!=dry.shape or not np.isfinite(wet).all():
+                  raise ValueError("Invalid output shape or nonfinite samples")
+              if float(np.max(np.abs(wet)))<=1e-6:
+                  raise ValueError("Silent output; stop and inspect normal authorization or routing")
+              def gain(a,b):
+                  lo,hi=round(a*rate),round(b*rate)
+                  x=dry[:,lo:hi].astype(np.float64)
+                  y=wet[:,lo:hi].astype(np.float64)
+                  return [float(20*np.log10(max(1e-12,np.linalg.norm(y[ch]))/max(1e-12,np.linalg.norm(x[ch])))) for ch in range(2)]
+              return {"quiet_db":gain(.7,.9),"loud_db":gain(3.6,3.9),"recovery_db":gain(5.6,5.9),"peak":float(np.max(np.abs(wet))),"exact_passthrough":bool(np.array_equal(wet,dry))}
           save()
           try:
-              fx=pb.load_plugin(os.environ["REFERENCE_VST3"], initialization_timeout=30)
-              assert fx.is_effect and not fx.is_instrument
-              status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters),is_effect=bool(fx.is_effect),is_instrument=bool(fx.is_instrument),license_status="not_independently_verified")
+              fx=new_fx()
+              status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters),is_effect=True,is_instrument=False)
+              (out/"initial-parameters.json").write_text(json.dumps(snapshot(fx),indent=2,allow_nan=False),encoding="utf-8")
               save()
               print("REFERENCE_LOADED",fx.name,flush=True)
+              # Normal public audio processing only. No activation changes, no license controls.
+              status["default_probe"]=render(fx,48000)
+              status["sonic_processing"]="default_render_completed_not_yet_qualified"
+              save()
+              if status["default_probe"]["exact_passthrough"]:
+                  status["default_passthrough_warning"]="Default render is bit-identical to input; do not infer authorization."
+                  save()
+              keys=[k for k in fx.parameters if k.replace("_","").casefold()=="peakreduction"]
+              if len(keys)!=1:
+                  raise ValueError("Peak Reduction public parameter not uniquely identified")
+              key=keys[0]
+              status["peak_reduction_parameter"]=key
+              status["cases"]=[]
+              del fx
+              for rate in (44100,48000):
+                  results=[]
+                  for requested in (0.0,0.8):
+                      fx=new_fx()
+                      p=fx.parameters[key]
+                      p.raw_value=requested
+                      observed=float(p.raw_value)
+                      if abs(observed-requested)>0.02:
+                          raise ValueError("Peak Reduction readback mismatch")
+                      case={"rate":rate,"buffer_size":256,"requested_raw":requested,"observed_raw":observed,"display":str(getattr(fx,key)),"metrics":render(fx,rate)}
+                      results.append(case)
+                      status["cases"].append(case)
+                      save()
+                      del fx
+                  low,high=(c["metrics"] for c in results)
+                  contrast=[(high["loud_db"][ch]-high["quiet_db"][ch])-(low["loud_db"][ch]-low["quiet_db"][ch]) for ch in range(2)]
+                  status.setdefault("compression_contrast_db",{})[str(rate)]=contrast
+                  save()
+                  if high["exact_passthrough"] or not all(x < -1.0 for x in contrast):
+                      raise ValueError("Level-dependent compression not demonstrated; inspect authorization or ordinary settings")
+              status.update(status="sonic_canary_pass",sonic_processing="level_dependent_compression_observed")
+              save()
+              print("REFERENCE_SONIC_CANARY_PASS",flush=True)
           except Exception as e:
-              status.update(error_type=type(e).__name__,error=str(e))
+              status.update(status="sonic_canary_blocked_or_failed",error_type=type(e).__name__,error=str(e))
               save()
               raise
           '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/apex-reference-load.py"
@@ -70,6 +130,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: silver-vst3-reference-load-evidence
+          name: silver-vst3-sonic-canary-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
