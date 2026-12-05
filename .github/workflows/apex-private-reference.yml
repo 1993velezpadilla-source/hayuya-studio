@@ -188,6 +188,40 @@ jobs:
               status.update(status="reference_long_hold_complete",long_hold_cases=nlong,long_hold_windows=nlong*16)
               save()
               print("REFERENCE_LONG_HOLD_COMPLETE",nlong,flush=True)
+              # Independent validation: freeze settings before scoring candidate.
+              independent_windows=[(.7,.9),(1,1.01),(1.01,1.03),(1.03,1.08),(1.7,1.9),(2.7,2.9),(3.05,3.15),(3.7,3.9)]
+              set_checked(fx,"threshold",-18)
+              set_checked(fx,"attack",7)
+              set_checked(fx,"release",200)
+              ni=0
+              with (out/"reference-independent-calibration.csv").open("w",newline="",encoding="utf-8") as stream:
+                  writer=csv.writer(stream)
+                  writer.writerow(["rate","frequency_hz","ratio","peak","channel","window_start_s","window_end_s","gain_db","observed_threshold","observed_attack","observed_release","observed_ratio"])
+                  for rate in (44100,48000):
+                      t=np.arange(rate*4,dtype=np.float64)/rate
+                      for hz in (317,2701):
+                          carrier=np.sin(2*np.pi*hz*t+.37)
+                          for ratio in (2,8):
+                              set_checked(fx,"ratio",f"{ratio:.2f}:1")
+                              for peak in (.45,.85):
+                                  v=np.where((t>=1)&(t<3),peak,.035)*carrier
+                                  x=np.stack([v,.8*v]).astype(np.float32)
+                                  y=np.asarray(fx.process(x.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+                                  if y.shape!=x.shape or not np.isfinite(y).all() or np.max(np.abs(y))<=1e-6:
+                                      raise ValueError("Invalid independent output")
+                                  for ch in range(2):
+                                      for a,b in independent_windows:
+                                          lo,hi=round(a*rate),round(b*rate)
+                                          gx=np.linalg.norm(x[ch,lo:hi].astype(np.float64))
+                                          gy=np.linalg.norm(y[ch,lo:hi].astype(np.float64))
+                                          gain=float(20*np.log10(max(1e-12,gy)/max(1e-12,gx)))
+                                          writer.writerow([rate,hz,ratio,peak,ch,a,b,gain,str(fx.threshold),str(fx.attack),str(fx.release),str(fx.ratio)])
+                                  ni+=1
+              if ni!=16: raise ValueError("Incomplete independent matrix")
+              status.update(status="reference_independent_calibration_complete",independent_cases=ni,independent_windows=ni*16)
+              save()
+              print("REFERENCE_INDEPENDENT_CALIBRATION_COMPLETE",ni,flush=True)
+
 
 
           except Exception as e:
