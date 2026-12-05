@@ -1,4 +1,4 @@
-name: APEX Prism EQ Audit 142 stereo routing
+name: APEX Prism EQ Audit 143.1 native comparison
 on:
   push:
     branches: [lab/apex-prism-eq-reference-20261204]
@@ -36,6 +36,51 @@ jobs:
           architecture: x64
       - name: REA Audio Windows host dependencies
         run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile pinned native Prism EQ core
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $d=Join-Path $env:RUNNER_TEMP 'prism-native'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $base='https://raw.githubusercontent.com/1993velezpadilla-source/apex/1667dac2ee917ec2e3b533e6392a8ffcbdf60615/My%20DAW/DAW_Core/Source/ParametricEQCore/'
+          foreach($n in @('ParametricEQEngine.h','ParametricEQBiquad.h','ParametricEQTypes.h')) {
+            Invoke-WebRequest -Uri ($base+$n) -OutFile (Join-Path $d $n)
+          }
+          @'
+          #include "ParametricEQEngine.h"
+          #include <fstream>
+          #include <vector>
+          #include <cstdlib>
+          #include <iostream>
+          using namespace APEX::ParametricEQ;
+          int main(int argc,char** argv){
+           if(argc!=9)return 2;
+           int sr=std::atoi(argv[1]),buf=std::atoi(argv[2]);
+           BandSettings b{}; b.enabled=true; b.shape=static_cast<FilterShape>(std::atoi(argv[3]));
+           b.slopeDbPerOctave=std::atof(argv[4]); b.gainDb=std::atof(argv[5]); b.frequencyHz=1000; b.q=1;
+           auto mode=static_cast<DesignMode>(std::atoi(argv[6]));
+           std::ifstream in(argv[7],std::ios::binary); std::ofstream out(argv[8],std::ios::binary);
+           if(!in||!out)return 3;
+           Engine engine; engine.prepare(sr,buf,2); if(!engine.setBand(0,b,mode))return 4;
+           std::vector<float> l(sr*2),r(sr*2);
+           while(in.read(reinterpret_cast<char*>(l.data()),l.size()*sizeof(float))){
+            r=l;engine.reset();
+            for(int i=0;i<sr*2;i+=buf){float* ch[]={l.data()+i,r.data()+i};engine.process(ch,2,std::min(buf,sr*2-i));}
+            out.write(reinterpret_cast<const char*>(l.data()),l.size()*sizeof(float));
+           }
+           return out?0:5;
+          }
+          '@ | Set-Content -Encoding utf8 (Join-Path $d 'probe.cpp')
+          Push-Location $d
+          try {
+            cl.exe /nologo /std:c++17 /O2 /EHsc probe.cpp /Fe:prism-probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
+          } finally { Pop-Location }
+          "PRISM_PROBE=$d\prism-probe.exe" >> $env:GITHUB_ENV
+          Write-Host 'PRISM_NATIVE_COMPILED'
       - name: Instantiate VST3 using REA Audio host
         shell: pwsh
         run: |
@@ -88,54 +133,50 @@ jobs:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
+              import subprocess
+              status["apex_commit"]="1667dac2ee917ec2e3b533e6392a8ffcbdf60615"
+              status["scope"]="Native static Engine header compiled MSVC x64 versus real VST3 on identical PCM. Not full processor/UI; no performance claims."
               status["measurements"]=[]
-              status["scope"]="Static EQ stereo routing; independently measured complex transfer matrices with L-only, R-only, correlated and anticorrelated inputs."
-              set_param("band_1_gain",6.0)
-              set_param("band_1_dynamics_enabled",False)
-              set_param("band_1_spectral_enabled",False)
-              candidates={}
-              for name,p in fx.parameters.items():
-                  if name.startswith("band_1_") and any(k in name for k in ("stereo","placement","channel","speaker")):
-                      candidates[name]=[str(v) for v in (p.valid_values or [])]
-              status["routing_schema"]=candidates
-              save()
-              def normalize(s):
-                  return "".join(c for c in s.lower() if c.isalnum())
-              aliases={"stereo":"stereo","left":"left","right":"right","mid":"mid","side":"side","midonly":"mid","sideonly":"side","leftonly":"left","rightonly":"right"}
-              names=[n for n,opts in candidates.items() if {"stereo","left","right","mid","side"}.issubset({aliases.get(normalize(o),"") for o in opts})]
-              if len(names)!=1: raise RuntimeError("Cannot identify unique stereo placement parameter: "+str(candidates))
-              name=names[0]
-              status["routing_parameter"]=name
-              modes={aliases[normalize(v)]:v for v in candidates[name] if normalize(v) in aliases}
-              G=10**(6/20)
-              I=np.eye(2)
-              expected={"stereo":G*I,"left":np.diag([G,1]),"right":np.diag([1,G]),"mid":I+(G-1)*np.array([[.5,.5],[.5,.5]]),"side":I+(G-1)*np.array([[.5,-.5],[-.5,.5]])}
-              vectors={"left_only":[1,0],"right_only":[0,1],"mid_only":[1,1],"side_only":[1,-1]}
+              mode_names=[n for n,p in fx.parameters.items() if not n.startswith("band_") and "mode" in n and "Zero Latency" in [str(v) for v in (p.valid_values or [])]]
+              if len(mode_names)!=1: raise RuntimeError("Unable to resolve processing mode")
+              set_param(mode_names[0],"Zero Latency")
+              shapes=[("Bell",0,6),("Low Shelf",1,6),("High Shelf",2,6),("Low Cut",3,0),("High Cut",4,0),("Notch",5,0),("Band Pass",6,0),("Tilt Shelf",7,6),("Flat Tilt",8,6),("All Pass",9,0)]
+              freqs=(125,250,500,1000,2000,4000,8000)
               for sr in (44100,48000):
-                  t=np.arange(sr*3,dtype=np.float64)/sr
-                  tone=(.05*np.sin(2*np.pi*1000*t)).astype(np.float32)
-                  ref=np.exp(-2j*np.pi*1000*np.arange(sr)/sr)
-                  denominator=np.dot(tone[-sr:],ref)
-                  for buf in (64,256):
-                      for mode,label in modes.items():
-                          actual=set_param(name,label)
-                          for key,vec in vectors.items():
-                              x=np.ascontiguousarray(np.asarray(vec,dtype=np.float32)[:,None]*tone[None,:])
-                              y=np.asarray(fx(x,sr,buffer_size=buf,reset=True))
-                              if y.shape!=x.shape or not np.isfinite(y).all(): raise RuntimeError("Invalid PCM")
-                              z=np.asarray([np.dot(ch[-sr:],ref)/denominator for ch in y])
-                              target=expected[mode]@np.asarray(vec)
-                              err=float(np.max(np.abs(z-target)))
-                              m={"sr":sr,"buffer":buf,"mode":mode,"readback":actual,"input":key,"output_real":z.real.tolist(),"output_imag":z.imag.tolist(),"expected":target.tolist(),"complex_error":err,"passed":err<.025 and actual==label}
+                  t=np.arange(sr*2,dtype=np.float64)/sr
+                  tones=[(0.05*np.sin(2*np.pi*freq*t)).astype(np.float32) for freq in freqs]
+                  native_dir=pathlib.Path(os.environ["RUNNER_TEMP"])/"prism-native"
+                  inp=native_dir/"input.pcm"
+                  dest=native_dir/"output.pcm"
+                  np.concatenate(tones).tofile(inp)
+                  for label,idx,g in shapes:
+                      set_param("band_1_shape",label)
+                      set_param("band_1_gain",float(g))
+                      for slope in ((12,24,48) if idx in (3,4) else (12,)):
+                          set_param("band_1_slope",f"{slope} dB/oct")
+                          refs=[]
+                          for freq,mono in zip(freqs,tones):
+                              x=np.ascontiguousarray(np.tile(mono,(2,1)))
+                              y=np.asarray(fx(x,sr,buffer_size=256,reset=True))
+                              refs.append(measure(x,y,sr,freq))
+                          for design in (0,1):
+                              subprocess.run([os.environ["PRISM_PROBE"],str(sr),"256",str(idx),str(slope),str(g),str(design),str(inp),str(dest)],check=True,timeout=60)
+                              rendered=np.fromfile(dest,dtype=np.float32)
+                              if rendered.size!=len(freqs)*sr*2 or not np.isfinite(rendered).all(): raise RuntimeError("Invalid native PCM")
+                              vals=[]
+                              for i,(freq,mono) in enumerate(zip(freqs,tones)):
+                                  x=np.ascontiguousarray(np.tile(mono,(2,1)))
+                                  y=np.ascontiguousarray(np.tile(rendered[i*sr*2:(i+1)*sr*2],(2,1)))
+                                  a=measure(x,y,sr,freq)
+                                  b=refs[i]
+                                  vals.append({"hz":freq,"native_db":a,"reference_db":b,"delta_db":a-b,"both_below_minus80_db":a<-80 and b<-80})
+                              m={"sr":sr,"buffer":256,"shape":label,"slope":slope,"design":"Realtime" if design==0 else "AnalogMatched","points":vals}
                               status["measurements"].append(m)
                               save()
-                              print("ROUTING_PROBE",json.dumps(m),flush=True)
-              checks=[m["passed"] for m in status["measurements"]]
-              status["checks"]={"passed":sum(checks),"total":len(checks)}
-              status["audio_processing_status"]="routing_verified" if checks and all(checks) and len(checks)==80 else "routing_unexpected"
+                              print("NATIVE_COMPARISON",json.dumps(m),flush=True)
+              status["audio_processing_status"]="native_comparison_completed"
               save()
-              if status["audio_processing_status"]!="routing_verified": raise RuntimeError("Routing matrix qualification not satisfied")
-              print("ROUTING_MATRIX_VERIFIED",len(checks),max(m["complex_error"] for m in status["measurements"]),flush=True)
+              print("NATIVE_COMPARISON_COMPLETED",len(status["measurements"]),sum(len(m["points"]) for m in status["measurements"]),flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -155,6 +196,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prism-audit142-stereo-evidence
+          name: prism-audit143-1-native-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
