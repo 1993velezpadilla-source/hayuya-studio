@@ -36,11 +36,17 @@ jobs:
           architecture: x64
       - name: REA Audio Windows host dependencies
         run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 scipy==1.16.3 soundfile==0.13.1
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/precision-source-cache
+          key: precision-cc0-originals-v1
       - name: Prepare pinned CC0 real audio fixtures
+        id: real-fixtures
+        continue-on-error: true
         shell: pwsh
         run: |
           $script="$env:RUNNER_TEMP/prepare-precision-real-audio.py"
-          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/1993velezpadilla-source/apex/058a619d59cbbc0b19d7e608648425ad1f193cb5/My%20DAW/DAW_Core/Scripts/prepare_precision_real_audio.py' -OutFile $script
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/1993velezpadilla-source/apex/970f60d81ff5f7fb9b5abf4a1188ecab299812be/My%20DAW/DAW_Core/Scripts/prepare_precision_real_audio.py' -OutFile $script
           python $script "$env:RUNNER_TEMP/precision-real-input"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Render REA reference canary and validate parameter readback
@@ -231,6 +237,11 @@ jobs:
               # Same source hashes, preparation and settings as native lab.
               import shutil
               inputs=pathlib.Path(os.environ["RUNNER_TEMP"])/"precision-real-input"
+              if not (inputs/"manifest.json").is_file():
+                  status.update(real_audio_status="blocked_fixture_download")
+                  save()
+                  print("REFERENCE_REAL_AUDIO_BLOCKED_FIXTURES",flush=True)
+                  raise SystemExit(0)
               real=out/"real-audio"
               real.mkdir(exist_ok=True)
               shutil.copyfile(inputs/"manifest.json",real/"manifest.json")
@@ -261,6 +272,11 @@ jobs:
           '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/apex-reference-sonic.py"
           python "$env:RUNNER_TEMP/apex-reference-sonic.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Report real audio fixture gate
+        if: steps.real-fixtures.outcome != 'success'
+        shell: pwsh
+        run: |
+          throw 'Real audio fixture preparation failed; synthetic evidence retained separately.'
       - name: Cleanup reference
         if: always()
         shell: pwsh
