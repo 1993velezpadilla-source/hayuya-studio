@@ -76,7 +76,10 @@ jobs:
                   except (ValueError,TypeError):
                       m=re.match(r"^\s*([-+]?\d+(?:\.\d+)?)",actual)
                       n=float(m.group(1)) if m else float("nan")
-                  ok=bool(np.isfinite(n) and abs(n-want)<=max(0.06,abs(want)*0.002))
+                  # VST3 control quantization is allowed only for temporal controls.
+                  # Always preserve the actual readback in the evidence; never label it exact.
+                  tolerance=max(0.06,abs(want)*0.005) if k in ("attack","release") else max(0.06,abs(want)*0.002)
+                  ok=bool(np.isfinite(n) and abs(n-want)<=tolerance)
               status.setdefault("readback",{})[k]={"before":before,"requested":want,"observed":actual,"match":bool(ok)}
               save()
               if not ok: raise ValueError("Control readback mismatch: "+k+" -> "+actual)
@@ -152,7 +155,7 @@ jobs:
                                       writer.writerow(dict(right_factor=factor,attack_ms=attack,release_ms=release,observed_attack_ms=str(fx.attack),observed_release_ms=str(fx.release),dry_sha256=digest,channel=ch,window_start_s=a,window_end_s=b,gain_db=gain))
                               count+=1
               if count!=27: raise ValueError("Incomplete envelope matrix")
-              status.update(status="reference_envelope_sweep_complete",envelope_cases=count,envelope_windows=count*2*len(windows))
+              status.update(status="reference_envelope_sweep_complete",envelope_cases=count,envelope_windows=count*2*len(windows),temporal_readback_relative_tolerance=0.005,temporal_readback_absolute_floor_ms=0.06)
               save()
               print("REFERENCE_ENVELOPE_SWEEP_COMPLETE",count,flush=True)
 
