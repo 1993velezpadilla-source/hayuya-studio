@@ -158,6 +158,37 @@ jobs:
               status.update(status="reference_envelope_sweep_complete",envelope_cases=count,envelope_windows=count*2*len(windows),temporal_readback_relative_tolerance=0.005,temporal_readback_absolute_floor_ms=0.06)
               save()
               print("REFERENCE_ENVELOPE_SWEEP_COMPLETE",count,flush=True)
+              # Long hold / carrier frequency isolation, same nominal settings and
+              # measurement windows as the independent native Windows harness.
+              long_windows=[(.7,.9),(1,1.02),(1.7,1.9),(2.7,2.9),(5.7,5.9),(9.7,9.9),(10.05,10.1),(11.7,11.9)]
+              lt=np.arange(rate*12,dtype=np.float64)/rate
+              la=np.where((lt>=1)&(lt<10),.75,.025)
+              set_checked(fx,"release",120)
+              nlong=0
+              with (out/"reference-long-hold.csv").open("w",newline="",encoding="utf-8") as stream:
+                  writer=csv.writer(stream)
+                  writer.writerow(["frequency_hz","attack_ms","release_ms","observed_attack_ms","observed_release_ms","channel","window_start_s","window_end_s","gain_db"])
+                  for hz in (100,1000,8000):
+                      v=la*np.sin(2*np.pi*hz*lt)
+                      x=np.stack([v,.6*v]).astype(np.float32)
+                      for attack in (1,10,50):
+                          set_checked(fx,"attack",attack)
+                          y=np.asarray(fx.process(x.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+                          if y.shape!=x.shape or not np.isfinite(y).all() or np.max(np.abs(y))<=1e-6:
+                              raise ValueError("Invalid long hold output")
+                          for ch in range(2):
+                              for a,b in long_windows:
+                                  lo,hi=round(a*rate),round(b*rate)
+                                  gx=np.linalg.norm(x[ch,lo:hi].astype(np.float64))
+                                  gy=np.linalg.norm(y[ch,lo:hi].astype(np.float64))
+                                  gain=float(20*np.log10(max(1e-12,gy)/max(1e-12,gx)))
+                                  writer.writerow([hz,attack,120,str(fx.attack),str(fx.release),ch,a,b,gain])
+                          nlong+=1
+              if nlong!=9: raise ValueError("Incomplete long hold matrix")
+              status.update(status="reference_long_hold_complete",long_hold_cases=nlong,long_hold_windows=nlong*16)
+              save()
+              print("REFERENCE_LONG_HOLD_COMPLETE",nlong,flush=True)
+
 
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
