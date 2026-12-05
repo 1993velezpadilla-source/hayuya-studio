@@ -1,0 +1,63 @@
+name: REA Silver Windows installation preflight
+on:
+  push:
+    branches: [lab/apex-silver-reference-20261204]
+    paths: ['.github/workflows/rea-silver-installation-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: Inspect native UADx installation prerequisites (read-only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'silver-preflight'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $id='uaudio_teletronix_la-2a_silver'
+          $common=$env:CommonProgramFiles
+          $vstRoot=Join-Path $common 'VST3'
+          $component=Join-Path $common "Universal Audio/Plug-Ins/$id.lunacomponent"
+          $engine=Join-Path $component "algo.bundle/Contents/Windows/$id.x64.dll"
+          $manifest=Join-Path $component 'algo.bundle/Contents/Resources/manifest.json'
+          $ua=Join-Path $env:ProgramFiles 'UA Connect'
+          $bundles=@()
+          if (Test-Path -LiteralPath $vstRoot) {
+            $bundles=@(Get-ChildItem -LiteralPath $vstRoot -Directory -Filter '*.vst3' -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '(?i)(la[-_ ]?2a|teletronix).*silver|silver.*la[-_ ]?2a' } | ForEach-Object {
+              $bin=Join-Path $_.FullName "Contents/x86_64-win/$id.vst3"
+              $res=Join-Path $_.FullName 'Contents/Resources/manifest.json'
+              @{ bundle=$_.Name; binary_present=(Test-Path -LiteralPath $bin -PathType Leaf); manifest_present=(Test-Path -LiteralPath $res -PathType Leaf) }
+            })
+          }
+          $enginePresent=Test-Path -LiteralPath $engine -PathType Leaf
+          $engineHash=$null
+          if ($enginePresent) { $engineHash=(Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash.ToLowerInvariant() }
+          $os=Get-CimInstance Win32_OperatingSystem
+          $report=[ordered]@{
+            status='installation_inventory_only'
+            runner='windows-2022'
+            os=$os.Caption
+            architecture=$os.OSArchitecture
+            ua_connect_directory_present=(Test-Path -LiteralPath $ua -PathType Container)
+            installed_silver_bundles=$bundles
+            component_directory_present=(Test-Path -LiteralPath $component -PathType Container)
+            engine_present=$enginePresent
+            engine_sha256=$engineHash
+            engine_matches_reference=($engineHash -eq '036bfec08fb0129b3802a1e5f0d4a168990106260026ec923b2a44c572b9cb25')
+            component_manifest_present=(Test-Path -LiteralPath $manifest -PathType Leaf)
+            reference_version='1.3.16'
+            reference_build=1292
+            license_status='not_independently_verified'
+            plugin_execution='not_attempted'
+            note='No installation, license files, credentials, or plugin binaries copied; no authorization changes.'
+          }
+          $report | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $out 'status.json')
+          Get-Content (Join-Path $out 'status.json')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: silver-windows-installation-preflight
+          path: ${{ runner.temp }}/silver-preflight
+          if-no-files-found: error
