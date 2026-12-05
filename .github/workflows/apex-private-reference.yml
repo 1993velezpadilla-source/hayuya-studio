@@ -1,4 +1,4 @@
-name: APEX private REA Windows load
+name: APEX private REA Windows sonic canary
 on:
   push:
     branches: [lab/apex-precision-c-reference-20261204]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   load-reference:
     runs-on: windows-2022
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - name: Download and verify exact owner-supplied VST3
         shell: pwsh
@@ -36,29 +36,100 @@ jobs:
           architecture: x64
       - name: REA Audio Windows host dependencies
         run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
-      - name: Instantiate VST3 using REA Audio host
+      - name: Render REA reference canary and validate parameter readback
         shell: pwsh
         run: |
           @'
-          import os,pathlib,json,platform
+          import os,pathlib,json,platform,re
+          import numpy as np
           import pedalboard as pb
+          import soundfile as sf
           out=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-reference-evidence"
-          status={"status":"load_attempted","platform":platform.platform(),"host":pb.__version__}
+          status={"status":"load_attempted","platform":platform.platform(),"host":pb.__version__,"license_status":"owner_reports_authorized_not_independently_verified"}
           def save():
               (out/"status.json").write_text(json.dumps(status,indent=2),encoding="utf-8")
           save()
+          def snapshot(fx):
+              return {k: {"display":str(getattr(fx,k)), "raw":float(v.raw_value)} for k,v in fx.parameters.items()}
+          def set_checked(fx,k,want):
+              if k not in fx.parameters:
+                  raise ValueError("Missing control "+k)
+              p=fx.parameters[k]
+              before=str(getattr(fx,k))
+              if isinstance(want,str):
+                  options=list(p.valid_values or [])
+                  match=next((v for v in options if str(v).strip().casefold()==want.casefold()),want)
+                  setattr(fx,k,match)
+                  actual=str(getattr(fx,k))
+                  ok=actual.strip().casefold()==want.casefold()
+              elif isinstance(want,bool):
+                  options=list(p.valid_values or [])
+                  labels=("on","yes","true","enabled") if want else ("off","no","false","disabled")
+                  match=next((v for v in options if str(v).strip().casefold() in labels),want)
+                  setattr(fx,k,match)
+                  actual=str(getattr(fx,k))
+                  ok=actual.strip().casefold() in labels
+              else:
+                  setattr(fx,k,float(want))
+                  actual=str(getattr(fx,k))
+                  try: n=float(getattr(fx,k))
+                  except (ValueError,TypeError):
+                      m=re.match(r"^\s*([-+]?\d+(?:\.\d+)?)",actual)
+                      n=float(m.group(1)) if m else float("nan")
+                  ok=bool(np.isfinite(n) and abs(n-want)<=max(0.06,abs(want)*0.002))
+              status.setdefault("readback",{})[k]={"before":before,"requested":want,"observed":actual,"match":bool(ok)}
+              save()
+              if not ok: raise ValueError("Control readback mismatch: "+k+" -> "+actual)
           try:
-              fx=pb.load_plugin(os.environ["REFERENCE_VST3"], initialization_timeout=30)
+              fx=pb.load_plugin(os.environ["REFERENCE_VST3"],initialization_timeout=30)
               assert fx.is_effect and not fx.is_instrument
-              status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters),license_status="not_independently_verified")
+              status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters))
               save()
               print("REFERENCE_LOADED",fx.name,flush=True)
+              (out/"initial-parameters.json").write_text(json.dumps(snapshot(fx),indent=2),encoding="utf-8")
+              # Single synthetic personal research canary, no license intervention,
+              # no activation reset, no user audio, no distribution of plugin code.
+              rate=48000
+              t=np.arange(rate*3,dtype=np.float64)/rate
+              carrier=np.sin(2*np.pi*1000*t)
+              amp=np.where((t>=1)&(t<2),0.75,0.025)
+              dry=np.stack([amp*carrier,0.6*amp*carrier]).astype(np.float32)
+              sf.write(out/"dry-sine-step.wav",dry.T,rate,subtype="FLOAT")
+              def render(name):
+                  wet=np.asarray(fx.process(dry.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+                  if wet.shape!=dry.shape or not np.isfinite(wet).all(): raise ValueError("Invalid output")
+                  if np.sqrt(np.mean(wet*wet))<=1e-6: raise ValueError("Silent output; stop and inspect activation or routing")
+                  sf.write(out/(name+".wav"),wet.T,rate,subtype="FLOAT")
+                  def delta(a,b):
+                      x=dry[0,int(a*rate):int(b*rate)].astype(np.float64)
+                      y=wet[0,int(a*rate):int(b*rate)].astype(np.float64)
+                      return float(20*np.log10(max(1e-12,np.linalg.norm(y))/max(1e-12,np.linalg.norm(x))))
+                  return {"quiet_db":delta(.7,.9),"loud_db":delta(1.7,1.9),"recovery_db":delta(2.7,2.9),"peak":float(np.max(np.abs(wet)))}
+              status["default_probe"]=render("reference-default")
+              status["status"]="default_audio_rendered"
+              save()
+              print("REFERENCE_DEFAULT_AUDIO_RENDERED",flush=True)
+              for k,want in [("style","Clean"),("threshold",-24),("ratio",4),("knee",0),("range",60),("attack",10),("release",120),("hold",0),("auto_release",False),("auto_gain",False),("lookahead_enabled",False)]:
+                  set_checked(fx,k,want)
+              (out/"matched-parameters.json").write_text(json.dumps(snapshot(fx),indent=2),encoding="utf-8")
+              status["active_probe"]=render("reference-clean-active")
+              save()
+              if not -65<status["active_probe"]["loud_db"]<-3:
+                  raise ValueError("Active compression canary failed")
+              set_checked(fx,"ratio",1)
+              status["unity_probe"]=render("reference-clean-unity")
+              save()
+              if abs(status["unity_probe"]["loud_db"])>0.15:
+                  raise ValueError("Unity canary mismatch; inspect gain and routing")
+              status["status"]="active_and_unity_canaries_passed_matched_subset_only"
+              save()
+              print("REFERENCE_MATCHED_CANARY_PASS",flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               save()
               raise
-          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/apex-reference-load.py"
-          python "$env:RUNNER_TEMP/apex-reference-load.py"
+          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/apex-reference-sonic.py"
+          python "$env:RUNNER_TEMP/apex-reference-sonic.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Cleanup reference
         if: always()
@@ -69,6 +140,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reference-load-evidence
+          name: reference-sonic-canary-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
