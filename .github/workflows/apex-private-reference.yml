@@ -1,4 +1,4 @@
-name: APEX Prism EQ Audit 143.4 high frequency
+name: APEX Prism EQ Audit 143.5 notch diagnostic
 on:
   push:
     branches: [lab/apex-prism-eq-reference-20261204]
@@ -135,13 +135,14 @@ jobs:
               save()
               import subprocess
               status["apex_commit"]="1667dac2ee917ec2e3b533e6392a8ffcbdf60615"
-              status["scope"]="High frequency native Realtime versus AnalogMatched with and without Q calibration. Reference Zero Latency. Complex PCM transfer measured, characterization only."
+              status["scope"]="Notch center diagnostics with frequency readback, separately reported null depth, floor-limited magnitude error, and off-center phase. No production changes."
               status["measurements"]=[]
               mode_names=[n for n,p in fx.parameters.items() if not n.startswith("band_") and "mode" in n and "Zero Latency" in [str(v) for v in (p.valid_values or [])]]
               if len(mode_names)!=1: raise RuntimeError("Unable to resolve processing mode")
               set_param(mode_names[0],"Zero Latency")
               set_param("band_1_slope","12 dB/oct")
-              shapes=[("Bell",0,9.0),("Notch",5,0.0),("Band Pass",6,0.0)]
+              set_param("band_1_shape","Notch")
+              set_param("band_1_gain",0.0)
               native_dir=pathlib.Path(os.environ["RUNNER_TEMP"])/"prism-native"
               inp=native_dir/"input.pcm"
               dest=native_dir/"output.pcm"
@@ -153,42 +154,39 @@ jobs:
               for sr in (44100,48000):
                   t=np.arange(sr*2,dtype=np.float64)/sr
                   for fc in (2000,4000,8000):
-                      freqs=tuple(int(fc*k) for k in (.25,.5,.75,1,1.25,1.5,2))
+                      freqs=tuple(sorted(set([int(fc*k) for k in (.5,.75,.99,1,1.01,1.25,1.5,2)]+[fc-5,fc-2,fc-1,fc+1,fc+2,fc+5])))
                       tones=[(0.05*np.sin(2*np.pi*freq*t)).astype(np.float32) for freq in freqs]
                       np.concatenate(tones).tofile(inp)
-                      for label,idx,g in shapes:
-                          set_param("band_1_shape",label)
-                          actual_fc=set_param("band_1_frequency",float(fc))
-                          actual_gain=set_param("band_1_gain",g)
-                          for q in (.75,1.5):
-                              actual_q=set_param("band_1_q",q)
-                              refs=[]
-                              for freq,mono in zip(freqs,tones):
+                      actual_fc=set_param("band_1_frequency",float(fc))
+                      for q in (.75,1.5):
+                          actual_q=set_param("band_1_q",q)
+                          refs=[]
+                          for freq,mono in zip(freqs,tones):
+                              x=np.ascontiguousarray(np.tile(mono,(2,1)))
+                              y=np.asarray(fx(x,sr,buffer_size=256,reset=True))
+                              refs.append(transfer(x,y,sr,freq))
+                          for variant,native_q in (("original",q),("calibrated",q/np.sqrt(2))):
+                              subprocess.run([os.environ["PRISM_PROBE"],str(sr),"256","5","12","0","0",str(inp),str(dest),str(native_q),str(fc)],check=True,timeout=60)
+                              rendered=np.fromfile(dest,dtype=np.float32)
+                              if rendered.size!=len(freqs)*sr*2 or not np.isfinite(rendered).all(): raise RuntimeError("Invalid native PCM")
+                              points=[]
+                              for i,(freq,mono) in enumerate(zip(freqs,tones)):
                                   x=np.ascontiguousarray(np.tile(mono,(2,1)))
-                                  y=np.asarray(fx(x,sr,buffer_size=256,reset=True))
-                                  refs.append(transfer(x,y,sr,freq))
-                              for design in (0,1):
-                                  for variant,native_q in (("original",q),("calibrated",q/np.sqrt(2))):
-                                      subprocess.run([os.environ["PRISM_PROBE"],str(sr),"256",str(idx),"12",str(g),str(design),str(inp),str(dest),str(native_q),str(fc)],check=True,timeout=60)
-                                      rendered=np.fromfile(dest,dtype=np.float32)
-                                      if rendered.size!=len(freqs)*sr*2 or not np.isfinite(rendered).all(): raise RuntimeError("Invalid native PCM")
-                                      points=[]
-                                      for i,(freq,mono) in enumerate(zip(freqs,tones)):
-                                          x=np.ascontiguousarray(np.tile(mono,(2,1)))
-                                          y=np.ascontiguousarray(np.tile(rendered[i*sr*2:(i+1)*sr*2],(2,1)))
-                                          a=transfer(x,y,sr,freq)
-                                          b=refs[i]
-                                          da,dbb=db(a),db(b)
-                                          points.append({"hz":freq,"native_db":da,"reference_db":dbb,"delta_db":da-dbb,"both_below_minus80_db":da<-80 and dbb<-80,"native_phase_deg":float(np.angle(a,deg=True)),"reference_phase_deg":float(np.angle(b,deg=True)),"phase_delta_deg":float(np.angle(a*np.conj(b),deg=True))})
-                                      d=[p["delta_db"] for p in points if not p["both_below_minus80_db"]]
-                                      phases=[p["phase_delta_deg"] for p in points if min(p["native_db"],p["reference_db"])>-60]
-                                      m={"sr":sr,"fc":fc,"shape":label,"gain":g,"reference_q":q,"readback":{"fc":actual_fc,"q":actual_q,"gain":actual_gain},"native_q":native_q,"variant":variant,"design":"Realtime" if design==0 else "AnalogMatched","points":points,"rmse_db":float(np.sqrt(np.mean(np.square(d)))),"max_abs_db":max(abs(v) for v in d),"phase_rmse_deg":float(np.sqrt(np.mean(np.square(phases))))}
-                                      status["measurements"].append(m)
-                                      print("HF_CALIBRATION",json.dumps({k:v for k,v in m.items() if k!="points"}),flush=True)
-                              save()
-              status["audio_processing_status"]="hf_calibration_completed"
+                                  y=np.ascontiguousarray(np.tile(rendered[i*sr*2:(i+1)*sr*2],(2,1)))
+                                  a=transfer(x,y,sr,freq)
+                                  b=refs[i]
+                                  da,dbb=db(a),db(b)
+                                  points.append({"hz":freq,"native_db":da,"reference_db":dbb,"floor_delta_db":max(-80,da)-max(-80,dbb),"phase_delta_deg":float(np.angle(a*np.conj(b),deg=True))})
+                              outer=[p for p in points if abs(p["hz"]/fc-1)>=.2]
+                              center=next(p for p in points if p["hz"]==fc)
+                              refmin=min(points,key=lambda p:p["reference_db"])
+                              m={"sr":sr,"fc":fc,"q":q,"readback_fc":actual_fc,"readback_q":actual_q,"variant":variant,"native_q":native_q,"points":points,"center_native_db":center["native_db"],"center_reference_db":center["reference_db"],"reference_min_hz":refmin["hz"],"reference_min_db":refmin["reference_db"],"floor_rmse_db":float(np.sqrt(np.mean([p["floor_delta_db"]**2 for p in points]))),"outer_rmse_db":float(np.sqrt(np.mean([p["floor_delta_db"]**2 for p in outer]))),"outer_phase_rmse_deg":float(np.sqrt(np.mean([p["phase_delta_deg"]**2 for p in outer])))}
+                              status["measurements"].append(m)
+                              print("NOTCH_DIAGNOSTIC",json.dumps({k:v for k,v in m.items() if k!="points"}),flush=True)
+                          save()
+              status["audio_processing_status"]="notch_diagnostic_completed"
               save()
-              print("HF_CALIBRATION_COMPLETED",len(status["measurements"]),sum(len(m["points"]) for m in status["measurements"]),flush=True)
+              print("NOTCH_DIAGNOSTIC_COMPLETED",len(status["measurements"]),sum(len(m["points"]) for m in status["measurements"]),flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -208,6 +206,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prism-audit143-4-hf-evidence
+          name: prism-audit143-5-notch-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
