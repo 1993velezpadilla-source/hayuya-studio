@@ -56,6 +56,13 @@ jobs:
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/1993velezpadilla-source/apex/4c483b20ef81f3a64ec4ce8468b00cde02383673/My%20DAW/DAW_Core/Scripts/prepare_precision_vocal.py' -OutFile $script
           python $script "$env:RUNNER_TEMP/precision-vocal-input"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Download pinned held-out vocal recordings
+        shell: pwsh
+        run: |
+          $script="$env:RUNNER_TEMP/prepare-precision-vocal-heldout.py"
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/1993velezpadilla-source/apex/ee9a8195abedf1ca637d2f2d0b773e002803aba4/My%20DAW/DAW_Core/Scripts/prepare_precision_vocal_heldout.py' -OutFile $script
+          python $script "$env:RUNNER_TEMP/precision-vocal-heldout"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Render REA reference canary and validate parameter readback
         shell: pwsh
         run: |
@@ -346,6 +353,33 @@ jobs:
               status.update(vocal_curve_cases=nc)
               save()
               print("REFERENCE_VOCAL_CURVE_COMPLETE",nc,flush=True)
+              held_inputs=pathlib.Path(os.environ["RUNNER_TEMP"])/"precision-vocal-heldout"
+              held_out=out/"vocal-heldout"
+              held_out.mkdir(exist_ok=True)
+              shutil.copyfile(held_inputs/"manifest.json",held_out/"manifest.json")
+              old_names={v["source"] for v in json.loads((vocal_out/"manifest.json").read_text(encoding="utf-8"))}
+              new_names={v["source"] for v in json.loads((held_out/"manifest.json").read_text(encoding="utf-8"))}
+              assert len(new_names)==8 and not old_names.intersection(new_names)
+              set_checked(fx,"style","Vocal")
+              nh=0
+              for i in range(1,9):
+                  name=f"voice{i:02d}"
+                  x,rate=sf.read(held_inputs/(name+".wav"),dtype="float32",always_2d=True)
+                  assert rate==48000 and x.shape[1]==2 and np.isfinite(x).all()
+                  sf.write(held_out/(name+"-dry.wav"),x,rate,subtype="FLOAT")
+                  for p,(threshold,ratio,attack,release) in enumerate(((-21,2,5,160),(-15,8,25,350),(-27,4,1,80))):
+                      for k,v in [("threshold",threshold),("ratio",f"{ratio:.2f}:1"),("attack",attack),("release",release)]:
+                          set_checked(fx,k,v)
+                      y=np.asarray(fx.process(x.T.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+                      assert y.shape==x.T.shape and np.isfinite(y).all() and np.max(np.abs(y))>1e-6
+                      sf.write(held_out/(name+f"-p{p}-reference.wav"),y.T,rate,subtype="FLOAT")
+                      (held_out/(name+f"-p{p}-parameters.json")).write_text(json.dumps(snapshot(fx),indent=2),encoding="utf-8")
+                      nh+=1
+              assert nh==24
+              status.update(vocal_heldout_cases=nh)
+              save()
+              print("REFERENCE_VOCAL_HELDOUT_COMPLETE",nh,flush=True)
+
 
 
 
