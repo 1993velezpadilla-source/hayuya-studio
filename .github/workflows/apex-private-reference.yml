@@ -1,4 +1,4 @@
-name: APEX Prism EQ Audit 140.2 detector isolation
+name: APEX Prism EQ Audit 141 spectral dynamics
 on:
   push:
     branches: [lab/apex-prism-eq-reference-20261204]
@@ -88,77 +88,46 @@ jobs:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
-              status["threshold_tests"]=[]
-              status["timing"]=[]
-              status["scope"]="Independent steady tones; fresh instance per threshold/mode scenario; 1 ms nominal RMS windows; no license changes."
-              settings=[("band_1_used","Used"),("band_1_enabled",True),("band_1_frequency",1000.0),("band_1_q",1.0),("band_1_shape","Bell"),("band_1_gain",0.0),("band_1_spectral_enabled",False),("bypass","Not Bypassed"),("auto_gain",False)]
-              def fresh(mode,threshold,attack=50.0,release=50.0,reverse=False):
-                  global fx
-                  fx=pb.load_plugin(os.environ["REFERENCE_VST3"],initialization_timeout=30)
-                  for name,v in settings: set_param(name,v)
-                  set_param("band_1_dynamics_enabled",True)
-                  set_param("band_1_dynamic_range",-6.0)
-                  set_param("band_1_attack",attack)
-                  set_param("band_1_release",release)
-                  pairs=[("band_1_dynamics_auto",mode),("band_1_threshold",threshold)]
-                  if reverse: pairs.reverse()
-                  for name,v in pairs: set_param(name,v)
-                  return {n:value(n) for n in ("band_1_dynamics_auto","band_1_threshold","band_1_dynamic_range","band_1_attack","band_1_release","band_1_dynamics_enabled")}
-              def tone(sr,levels,seconds=2):
-                  n=round(sr*seconds)
-                  t=np.arange(n*len(levels),dtype=np.float64)/sr
-                  amp=np.repeat(10**(np.asarray(levels,dtype=np.float64)/20),n)
-                  return np.ascontiguousarray(np.tile((amp*np.sin(2*np.pi*1000*t)).astype(np.float32),(2,1)))
-              def process(x,sr,buf):
+              status["measurements"]=[]
+              status["scope"]="Multitone spectral selectivity with identical input, baseline ordinary EQ, conventional dynamic EQ, spectral dynamics density and tilt. Characterization, not an assertion of equivalence."
+              set_param("band_1_gain",0.0)
+              set_param("band_1_dynamic_range",-6.0)
+              set_param("band_1_attack",50.0)
+              set_param("band_1_release",50.0)
+              set_param("band_1_dynamics_auto","Dynamics Manual")
+              set_param("band_1_threshold","-24.0 dB")
+              set_param("band_1_q",0.5)
+              freqs=(250,500,750,1000,1500,2000,4000)
+              levels=(-42,-42,-42,-9,-42,-42,-42)
+              scenarios=[("baseline",False,False,50.0,False),("conventional",True,False,50.0,False)]+[("spectral",True,True,d,t) for d in (0.0,50.0,100.0) for t in (False,True)]
+              def render(x,sr,buf):
                   y=np.asarray(fx(x,sr,buffer_size=buf,reset=True))
                   if y.shape!=x.shape or not np.isfinite(y).all(): raise RuntimeError("Invalid PCM")
                   return y
-              def gain(x,y,a,b):
-                  return float(20*np.log10(max(np.linalg.norm(y[0,a:b].astype(np.float64)),1e-20)/max(np.linalg.norm(x[0,a:b].astype(np.float64)),1e-20)))
-              for mode,threshold,reverse in [("Dynamics Manual",t,r) for t in ("-60.0 dB","-36.0 dB","-24.0 dB","-12.0 dB","-3.0 dB") for r in (False,True)]+[("Dynamics Auto","Auto",False)]:
-                  before=fresh(mode,threshold,reverse=reverse)
-                  levels=(-72,-60,-54,-48,-42,-36,-30,-24,-18,-12,-6)
-                  gains={}
-                  for lev in levels:
-                      x=tone(48000,(lev,),seconds=3)
-                      y=process(x,48000,256)
-                      gains[str(lev)]=gain(x,y,120000,144000)
-                  m={"requested_mode":mode,"requested_threshold":threshold,"threshold_first":reverse,"before":before,"after":{n:value(n) for n in before},"gain_db":gains}
-                  status["threshold_tests"].append(m)
-                  save()
-                  print("THRESHOLD_PROBE",json.dumps(m),flush=True)
               for sr in (44100,48000):
+                  t=np.arange(sr*4,dtype=np.float64)/sr
+                  signal=sum(10**(lev/20)*np.sin(2*np.pi*f*t) for f,lev in zip(freqs,levels))
+                  x=np.ascontiguousarray(np.tile(signal.astype(np.float32),(2,1)))
                   for buf in (64,256):
-                      for attack,release in [(a,50.0) for a in (0.0,25.0,50.0,75.0,100.0)]+[(50.0,r) for r in (0.0,25.0,75.0,100.0)]:
-                          before=fresh("Dynamics Manual","-24.0 dB",attack,release)
-                          x=tone(sr,(-60,-6,-60),seconds=4)
-                          y=process(x,sr,buf)
-                          w=round(sr*.001)
-                          curve=[]
-                          for edge in (4*sr,8*sr):
-                              for a in range(edge,edge+4*sr-w+1,w):
-                                  curve.append({"ms":1000*(a+w/2-edge)/sr,"edge":"attack" if edge==4*sr else "release","gain_db":gain(x,y,a,a+w)})
-                          lo=gain(x,y,int(3.5*sr),4*sr)
-                          hi=gain(x,y,int(7.5*sr),8*sr)
-                          end=gain(x,y,int(11.5*sr),12*sr)
-                          def crossing(edge,start,target,f):
-                              if abs(target-start)<.25: return None
-                              level=start+(target-start)*f
-                              for p in curve:
-                                  if p["edge"]==edge and ((p["gain_db"]<=level) if target<start else (p["gain_db"]>=level)):
-                                      return p["ms"]
-                              return None
-                          m={"sr":sr,"buffer":buf,"attack_setting":attack,"release_setting":release,"readback":before,"low_db":lo,"high_db":hi,"end_db":end,"attack63_ms":crossing("attack",lo,hi,.632),"attack90_ms":crossing("attack",lo,hi,.9),"release63_ms":crossing("release",hi,end,.632),"release90_ms":crossing("release",hi,end,.9),"window_ms":1000*w/sr,"curve":curve}
-                          status["timing"].append(m)
+                      for label,dyn,spec,density,tilt in scenarios:
+                          set_param("band_1_dynamics_enabled",dyn)
+                          set_param("band_1_spectral_enabled",spec)
+                          set_param("band_1_spectral_density",density)
+                          set_param("band_1_spectral_tilt",tilt)
+                          readback={n:value(n) for n in ("band_1_dynamics_enabled","band_1_spectral_enabled","band_1_spectral_density","band_1_spectral_tilt","band_1_threshold","band_1_dynamics_auto","band_1_dynamic_range","band_1_q")}
+                          y=render(x,sr,buf)
+                          gains={str(f):measure(x,y,sr,f) for f in freqs}
+                          m={"mode":label,"sr":sr,"buffer":buf,"density":density,"tilt":tilt,"readback":readback,"gain_db":gains,"input_peak":float(np.max(np.abs(x))),"output_peak":float(np.max(np.abs(y))),"lr_delta":float(np.max(np.abs(y[0]-y[1])))}
+                          status["measurements"].append(m)
                           save()
-                          print("TIMING_PROBE",json.dumps({k:v for k,v in m.items() if k!="curve"}),flush=True)
-              manual=[m for m in status["threshold_tests"] if m["requested_mode"]=="Dynamics Manual" and not m["threshold_first"]]
-              delta=max(max(m["gain_db"][l] for m in manual)-min(m["gain_db"][l] for m in manual) for l in manual[0]["gain_db"])
-              status["threshold_max_spread_db"]=delta
-              status["threshold_effect"]="detected" if delta>.25 else "not_resolved"
-              status["audio_processing_status"]="characterization_completed"
+                          print("SPECTRAL_PROBE",json.dumps(m),flush=True)
+              baselines=[m for m in status["measurements"] if m["mode"]=="baseline"]
+              baseline_ok=all(max(abs(g) for g in m["gain_db"].values())<0.25 for m in baselines)
+              status["baseline_checks"]={"passed":sum(max(abs(g) for g in m["gain_db"].values())<0.25 for m in baselines),"total":len(baselines)}
+              status["audio_processing_status"]="spectral_characterization_completed" if baseline_ok else "baseline_unexpected"
               save()
-              print("DETECTOR_CHARACTERIZED",len(status["threshold_tests"]),len(status["timing"]),delta,flush=True)
+              if not baseline_ok: raise RuntimeError("Baseline response not neutral")
+              print("SPECTRAL_CHARACTERIZED",len(status["measurements"]),len(baselines),flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -178,6 +147,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prism-audit140-2-detector-evidence
+          name: prism-audit141-spectral-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
