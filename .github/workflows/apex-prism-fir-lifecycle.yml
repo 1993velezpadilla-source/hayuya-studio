@@ -1,0 +1,137 @@
+name: APEX Prism EQ Audit 144.2 FIR lifecycle
+on:
+  push:
+    branches: [lab/apex-prism-eq-reference-20261204]
+    paths: ['.github/workflows/apex-prism-fir-lifecycle.yml']
+permissions:
+  contents: read
+jobs:
+  native-fir:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile native FIR and independent hybrid prototype
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $d=Join-Path $env:RUNNER_TEMP 'prism-fir'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $base='https://raw.githubusercontent.com/1993velezpadilla-source/apex/1667dac2ee917ec2e3b533e6392a8ffcbdf60615/My%20DAW/DAW_Core/Source/ParametricEQCore/'
+          foreach($n in @('ParametricEQEngine.h','ParametricEQBiquad.h','ParametricEQTypes.h','ParametricEQLinearPhase.h','ParametricEQResponseCore.h')) {
+            Invoke-WebRequest -Uri ($base+$n) -OutFile (Join-Path $d $n)
+          }
+          @'
+          #include "ParametricEQLinearPhase.h"
+          #include <chrono>
+          #include <vector>
+          #include <memory>
+          #include <random>
+          #include <iostream>
+          #include <iomanip>
+          #include <algorithm>
+          using namespace APEX::ParametricEQ;
+          using C=std::complex<double>;
+          using Clock=std::chrono::steady_clock;
+          template<int P> class Hybrid {
+           static constexpr int N=2*P,K=(kLinearPhaseKernelLength-P+P-1)/P;
+           using Frame=std::array<C,N>;
+           std::array<Frame,K> h{},x{};
+           std::array<C,N/2> w{};
+           std::array<double,P> head{},delay{},block{},tail{},overlap{};
+           int pos=0,ring=0;
+           void fft(Frame& a,bool inv) noexcept {
+            for(int i=1,j=0;i<N;++i){int b=N>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j)std::swap(a[i],a[j]);}
+            for(int len=2;len<=N;len*=2)for(int base=0;base<N;base+=len)for(int j=0;j<len/2;++j){
+             C v=a[base+j+len/2]*(inv?std::conj(w[j*N/len]):w[j*N/len]),u=a[base+j];
+             a[base+j]=u+v;a[base+j+len/2]=u-v;
+            }
+            if(inv)for(auto& v:a)v/=N;
+           }
+           void finish() noexcept {
+            auto& cur=x[ring];cur.fill({});for(int i=0;i<P;++i)cur[i]=block[i];fft(cur,false);
+            Frame sum{};
+            for(int k=0;k<K;++k){const auto& v=x[(ring+K-k)%K];for(int i=0;i<N;++i)sum[i]+=h[k][i]*v[i];}
+            fft(sum,true);
+            for(int i=0;i<P;++i){tail[i]=sum[i].real()+overlap[i];overlap[i]=sum[i+P].real();}
+            ring=(ring+1)%K;
+           }
+          public:
+           explicit Hybrid(const double* kernel){
+            for(int i=0;i<N/2;++i)w[i]=std::polar(1.0,-2*kPi*i/N);
+            for(int i=0;i<P;++i)head[i]=kernel[i];
+            for(int k=0;k<K;++k){for(int i=0;i<P;++i){int j=P+k*P+i;h[k][i]=j<kLinearPhaseKernelLength?kernel[j]:0.0;}fft(h[k],false);}
+           }
+           void process(float* a,int n) noexcept {
+            for(int i=0;i<n;++i){double v=std::isfinite(a[i])?a[i]:0.0;delay[pos]=block[pos]=v;double y=tail[pos];for(int j=0;j<P;++j)y+=head[j]*delay[(pos-j+P)&(P-1)];a[i]=std::isfinite(y)?static_cast<float>(y):0.0f;if(++pos==P){finish();pos=0;}}
+           }
+          };
+          template<int P> bool lifecycle(const std::vector<float>& in,const double* h0,const double* h1,int sr,bool irregular,bool transition,const char* signal){
+           constexpr int switchAt=8193,fade=4096;
+           auto a=std::make_unique<Hybrid<P>>(h0),b=std::make_unique<Hybrid<P>>(h1);
+           auto da=std::make_unique<LinearPhaseConvolverChannel>(),db=std::make_unique<LinearPhaseConvolverChannel>();
+           da->reset();db->reset();
+           auto native=in,hybrid=in;std::vector<float> nn(257),hh(257);
+           const int sizes[]={1,17,63,64,65,127,128,129,255,256,257};
+           std::mt19937 schedule(813);
+           int pos=0,blocks=0;double maxerr=0,sq=0,maximum=0;bool finite=true;
+           while(pos<(int)in.size()){
+            int n=irregular?(blocks%2==0?sizes[(blocks/2)%11]:1+int(schedule()%257)):128;
+            n=std::min(n,(int)in.size()-pos);
+            if(transition&&pos<switchAt)n=std::min(n,switchAt-pos);
+            if(transition&&pos>=switchAt&&pos<switchAt+fade)n=std::min(n,switchAt+fade-pos);
+            bool second=transition&&pos>=switchAt;
+            if(second){
+             std::copy_n(in.data()+pos,n,nn.data());std::copy_n(in.data()+pos,n,hh.data());
+             db->processBlock(nn.data(),n,h1);b->process(hh.data(),n);
+            }
+            if(!second||pos<switchAt+fade){da->processBlock(native.data()+pos,n,h0);a->process(hybrid.data()+pos,n);}
+            for(int i=0;i<n;++i){
+             if(second){
+              if(pos>=switchAt+fade){native[pos+i]=nn[i];hybrid[pos+i]=hh[i];}
+              else {float m=float(pos+i-switchAt)/fade;native[pos+i]+=m*(nn[i]-native[pos+i]);hybrid[pos+i]+=m*(hh[i]-hybrid[pos+i]);}
+             }
+             finite&=std::isfinite(native[pos+i])&&std::isfinite(hybrid[pos+i]);
+             double e=(double)hybrid[pos+i]-native[pos+i];maxerr=std::max(maxerr,std::abs(e));sq+=e*e;maximum=std::max(maximum,std::abs(double(native[pos+i])));
+            }
+            pos+=n;++blocks;
+           }
+           bool ok=finite&&maxerr<=2e-6;
+           std::cout<<"{\"sr\":"<<sr<<",\"partition\":"<<P<<",\"schedule\":\""<<(irregular?"irregular":"fixed128")<<"\",\"transition\":"<<(transition?"true":"false")<<",\"signal\":\""<<signal<<"\",\"samples\":"<<in.size()<<",\"blocks\":"<<blocks<<",\"max_error\":"<<maxerr<<",\"rms_error\":"<<std::sqrt(sq/in.size())<<",\"reference_peak\":"<<maximum<<",\"passed\":"<<(ok?"true":"false")<<"}"<<std::endl;
+           return ok;
+          }
+          int main(){std::cout<<std::setprecision(12);bool ok=true;constexpr int S=32768;std::mt19937 rng(42);std::uniform_real_distribution<float> u(-.2f,.2f);
+           for(int sr:{44100,48000}){
+            auto old=std::make_unique<LinearPhaseKernels>(),next=std::make_unique<LinearPhaseKernels>();
+            std::array<BandSettings,kMaxBands> bands{};bands[0].enabled=true;bands[0].gainDb=6;bands[0].frequencyHz=1000;bands[0].q=1;
+            LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*old);
+            bands[0].gainDb=-9;bands[0].frequencyHz=3500;bands[0].placement=ChannelPlacement::Mid;
+            LinearPhaseKernelBuilder{}.build(bands,DesignMode::Realtime,sr,*next);
+            for(int sig=0;sig<2;++sig){
+             std::vector<float> in(S);if(sig){for(int i=0;i<22000;++i)in[i]=u(rng);}else for(int i:{0,63,64,65,127,128,129,255,256,257,8192,8193,8194,12288,12289,12290})in[i]=.25f;
+             for(bool irregular:{false,true})for(bool transition:{false,true}){
+              ok&=lifecycle<64>(in,old->ll.data(),next->ll.data(),sr,irregular,transition,sig?"noise":"boundary_impulses");
+              ok&=lifecycle<128>(in,old->ll.data(),next->ll.data(),sr,irregular,transition,sig?"noise":"boundary_impulses");
+              ok&=lifecycle<256>(in,old->ll.data(),next->ll.data(),sr,irregular,transition,sig?"noise":"boundary_impulses");
+             }
+            }
+           }
+           return ok?0:1;
+          }
+          '@ | Set-Content -Encoding utf8 (Join-Path $d 'probe.cpp')
+          Push-Location $d
+          try {
+            cl.exe /nologo /std:c++17 /O2 /EHsc probe.cpp /Fe:fir-probe.exe /link /STACK:8388608
+            if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
+            & .\fir-probe.exe | Tee-Object -FilePath results.jsonl
+            if ($LASTEXITCODE -ne 0) { throw 'FIR lifecycle equivalence failed' }
+            Write-Host 'FIR_LIFECYCLE_VERIFIED'
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-audit144-2-lifecycle-evidence
+          path: ${{ runner.temp }}/prism-fir/results.jsonl
+          if-no-files-found: warn
