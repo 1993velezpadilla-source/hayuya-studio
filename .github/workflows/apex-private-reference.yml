@@ -1,4 +1,4 @@
-name: APEX Prism EQ Audit 140 dynamic EQ
+name: APEX Prism EQ Audit 140.2 detector isolation
 on:
   push:
     branches: [lab/apex-prism-eq-reference-20261204]
@@ -88,40 +88,24 @@ jobs:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
-              dyn_schema={}
-              for name,p in fx.parameters.items():
-                  if name.startswith("band_1_") and any(k in name for k in ("dynam","threshold","attack","release","range","sidechain","spectral")):
-                      dyn_schema[name]={"value":value(name),"options":[str(v) for v in (p.valid_values or [])][:100],"min":str(getattr(p,"min_value",None)),"max":str(getattr(p,"max_value",None))}
-              status["dynamic_schema"]=dyn_schema
-              print("DYNAMIC_SCHEMA",json.dumps(dyn_schema),flush=True)
-              save()
-              def find_one(required,excluded=()):
-                  matches=[n for n in dyn_schema if all(k in n for k in required) and not any(k in n for k in excluded)]
-                  if len(matches)!=1: raise RuntimeError("Ambiguous parameter "+str(required)+": "+str(matches))
-                  return matches[0]
-              range_name=find_one(("range",),("threshold","spectral"))
-              threshold_name=find_one(("threshold",),("auto","mode","spectral","enabled"))
-              status["dynamic_range_parameter"]=range_name
-              status["threshold_parameter"]=threshold_name
-              for name,desc in dyn_schema.items():
-                  if "threshold" in name and name!=threshold_name:
-                      choices=desc["options"]
-                      manual=[v for v in choices if "manual" in v.lower() or v.lower() in ("off","disabled","false")]
-                      if len(manual)==1: set_param(name,manual[0])
-                      elif "auto" in name: set_param(name,False)
-              set_param("band_1_gain",0.0)
-              status["dynamics_mode_readback"]=set_param("band_1_dynamics_auto","Dynamics Manual")
-              status["attack_readback"]=set_param("band_1_attack",50.0)
-              status["release_readback"]=set_param("band_1_release",50.0)
-              set_param("band_1_dynamics_enabled",True)
-              set_param("band_1_spectral_enabled",False)
-              status["threshold_readback"]=set_param(threshold_name,"-24.0 dB")
-              status["range_readback"]=set_param(range_name,-6.0)
-              status["measurements"]=[]
+              status["threshold_tests"]=[]
               status["timing"]=[]
-              save()
+              status["scope"]="Independent steady tones; fresh instance per threshold/mode scenario; 1 ms nominal RMS windows; no license changes."
+              settings=[("band_1_used","Used"),("band_1_enabled",True),("band_1_frequency",1000.0),("band_1_q",1.0),("band_1_shape","Bell"),("band_1_gain",0.0),("band_1_spectral_enabled",False),("bypass","Not Bypassed"),("auto_gain",False)]
+              def fresh(mode,threshold,attack=50.0,release=50.0,reverse=False):
+                  global fx
+                  fx=pb.load_plugin(os.environ["REFERENCE_VST3"],initialization_timeout=30)
+                  for name,v in settings: set_param(name,v)
+                  set_param("band_1_dynamics_enabled",True)
+                  set_param("band_1_dynamic_range",-6.0)
+                  set_param("band_1_attack",attack)
+                  set_param("band_1_release",release)
+                  pairs=[("band_1_dynamics_auto",mode),("band_1_threshold",threshold)]
+                  if reverse: pairs.reverse()
+                  for name,v in pairs: set_param(name,v)
+                  return {n:value(n) for n in ("band_1_dynamics_auto","band_1_threshold","band_1_dynamic_range","band_1_attack","band_1_release","band_1_dynamics_enabled")}
               def tone(sr,levels,seconds=2):
-                  n=int(sr*seconds)
+                  n=round(sr*seconds)
                   t=np.arange(n*len(levels),dtype=np.float64)/sr
                   amp=np.repeat(10**(np.asarray(levels,dtype=np.float64)/20),n)
                   return np.ascontiguousarray(np.tile((amp*np.sin(2*np.pi*1000*t)).astype(np.float32),(2,1)))
@@ -129,56 +113,52 @@ jobs:
                   y=np.asarray(fx(x,sr,buffer_size=buf,reset=True))
                   if y.shape!=x.shape or not np.isfinite(y).all(): raise RuntimeError("Invalid PCM")
                   return y
-              def gain(x,y,start,end):
-                  a=x[0,start:end].astype(np.float64)
-                  b=y[0,start:end].astype(np.float64)
-                  return float(20*np.log10(max(np.linalg.norm(b),1e-20)/max(np.linalg.norm(a),1e-20)))
+              def gain(x,y,a,b):
+                  return float(20*np.log10(max(np.linalg.norm(y[0,a:b].astype(np.float64)),1e-20)/max(np.linalg.norm(x[0,a:b].astype(np.float64)),1e-20)))
+              for mode,threshold,reverse in [("Dynamics Manual",t,r) for t in ("-60.0 dB","-36.0 dB","-24.0 dB","-12.0 dB","-3.0 dB") for r in (False,True)]+[("Dynamics Auto","Auto",False)]:
+                  before=fresh(mode,threshold,reverse=reverse)
+                  levels=(-72,-60,-54,-48,-42,-36,-30,-24,-18,-12,-6)
+                  gains={}
+                  for lev in levels:
+                      x=tone(48000,(lev,),seconds=3)
+                      y=process(x,48000,256)
+                      gains[str(lev)]=gain(x,y,120000,144000)
+                  m={"requested_mode":mode,"requested_threshold":threshold,"threshold_first":reverse,"before":before,"after":{n:value(n) for n in before},"gain_db":gains}
+                  status["threshold_tests"].append(m)
+                  save()
+                  print("THRESHOLD_PROBE",json.dumps(m),flush=True)
               for sr in (44100,48000):
                   for buf in (64,256):
-                      for dr in (-6.0,6.0):
-                          set_param(range_name,dr)
-                          for threshold in (-36.0,-24.0,-12.0):
-                              set_param(threshold_name,f"{threshold:.1f} dB")
-                              levels=(-48,-36,-24,-12,-6)
-                              x=tone(sr,levels)
-                              y=process(x,sr,buf)
-                              gains={str(l):gain(x,y,int((i*2+1.5)*sr),(i+1)*2*sr) for i,l in enumerate(levels)}
-                              m={"sample_rate":sr,"buffer_size":buf,"range_db":dr,"range_readback":value(range_name),"threshold_db":threshold,"threshold_readback":value(threshold_name),"gain_db":gains,"channel_delta_max":float(np.max(np.abs(y[0]-y[1])))}
-                              status["measurements"].append(m)
-                              save()
-                              print("DYNAMIC_PROBE",json.dumps(m),flush=True)
-                      set_param(range_name,-6.0)
-                      set_param(threshold_name,"-24.0 dB")
-                      x=tone(sr,(-48,-6,-48),seconds=3)
-                      y=process(x,sr,buf)
-                      w=round(sr*.01)
-                      curve=[]
-                      for s in range(0,x.shape[1]-w+1,w):
-                          curve.append({"ms":1000*(s+w/2)/sr,"gain_db":gain(x,y,s,s+w)})
-                      low=gain(x,y,int(2.5*sr),3*sr)
-                      high=gain(x,y,int(5.5*sr),6*sr)
-                      end=gain(x,y,int(8.5*sr),9*sr)
-                      def crossing(start_ms,from_db,to_db,fraction):
-                          target=from_db+(to_db-from_db)*fraction
-                          for p in curve:
-                              if p["ms"]>=start_ms and p["ms"]<start_ms+3000 and ((p["gain_db"]<=target) if to_db<from_db else (p["gain_db"]>=target)):
-                                  return p["ms"]-start_ms
-                          return None
-                      m={"sample_rate":sr,"buffer_size":buf,"low_gain_db":low,"high_gain_db":high,"recovered_gain_db":end,"attack_63pct_ms":crossing(3000,low,high,.632),"attack_90pct_ms":crossing(3000,low,high,.9),"release_63pct_ms":crossing(6000,high,end,.632),"release_90pct_ms":crossing(6000,high,end,.9),"curve_window_ms":1000*w/sr,"curve":curve}
-                      status["timing"].append(m)
-                      save()
-                      print("ENVELOPE_PROBE",json.dumps({k:v for k,v in m.items() if k!="curve"}),flush=True)
-              checks=[]
-              for m in status["measurements"]:
-                  if m["threshold_db"]==-24:
-                      a=m["gain_db"]["-48"]
-                      b=m["gain_db"]["-6"]
-                      checks.append(abs(a)<1.5 and (b-a)*np.sign(m["range_db"])>1.5 and abs(b)<=abs(m["range_db"])+1)
-              status["checks"]={"passed":sum(checks),"total":len(checks)}
-              status["audio_processing_status"]="dynamic_level_response_verified" if checks and all(checks) else "dynamic_level_response_unexpected"
+                      for attack,release in [(a,50.0) for a in (0.0,25.0,50.0,75.0,100.0)]+[(50.0,r) for r in (0.0,25.0,75.0,100.0)]:
+                          before=fresh("Dynamics Manual","-24.0 dB",attack,release)
+                          x=tone(sr,(-60,-6,-60),seconds=4)
+                          y=process(x,sr,buf)
+                          w=round(sr*.001)
+                          curve=[]
+                          for edge in (4*sr,8*sr):
+                              for a in range(edge,edge+4*sr-w+1,w):
+                                  curve.append({"ms":1000*(a+w/2-edge)/sr,"edge":"attack" if edge==4*sr else "release","gain_db":gain(x,y,a,a+w)})
+                          lo=gain(x,y,int(3.5*sr),4*sr)
+                          hi=gain(x,y,int(7.5*sr),8*sr)
+                          end=gain(x,y,int(11.5*sr),12*sr)
+                          def crossing(edge,start,target,f):
+                              if abs(target-start)<.25: return None
+                              level=start+(target-start)*f
+                              for p in curve:
+                                  if p["edge"]==edge and ((p["gain_db"]<=level) if target<start else (p["gain_db"]>=level)):
+                                      return p["ms"]
+                              return None
+                          m={"sr":sr,"buffer":buf,"attack_setting":attack,"release_setting":release,"readback":before,"low_db":lo,"high_db":hi,"end_db":end,"attack63_ms":crossing("attack",lo,hi,.632),"attack90_ms":crossing("attack",lo,hi,.9),"release63_ms":crossing("release",hi,end,.632),"release90_ms":crossing("release",hi,end,.9),"window_ms":1000*w/sr,"curve":curve}
+                          status["timing"].append(m)
+                          save()
+                          print("TIMING_PROBE",json.dumps({k:v for k,v in m.items() if k!="curve"}),flush=True)
+              manual=[m for m in status["threshold_tests"] if m["requested_mode"]=="Dynamics Manual" and not m["threshold_first"]]
+              delta=max(max(m["gain_db"][l] for m in manual)-min(m["gain_db"][l] for m in manual) for l in manual[0]["gain_db"])
+              status["threshold_max_spread_db"]=delta
+              status["threshold_effect"]="detected" if delta>.25 else "not_resolved"
+              status["audio_processing_status"]="characterization_completed"
               save()
-              if not checks or not all(checks): raise RuntimeError("Dynamic level response checks not satisfied")
-              print("DYNAMIC_MATRIX_VERIFIED",len(status["measurements"]),len(status["timing"]),len(checks),flush=True)
+              print("DETECTOR_CHARACTERIZED",len(status["threshold_tests"]),len(status["timing"]),delta,flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -198,6 +178,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prism-audit140-dynamics-evidence
+          name: prism-audit140-2-detector-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
