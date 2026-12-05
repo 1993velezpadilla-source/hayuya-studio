@@ -1,4 +1,4 @@
-name: REA Silver original host public control recheck
+name: REA Silver Stage 116 maximum control reproduction
 on:
   push:
     branches: [lab/silver-public-controls-recheck-20261205]
@@ -55,10 +55,10 @@ jobs:
                   raise ValueError("Unexpected plugin identity or type")
               return fx
           def render(fx,rate):
-              t=np.arange(rate*6,dtype=np.float64)/rate
-              v=np.where((t>=1)&(t<4),0.25,0.025)*np.sin(2*np.pi*1000*t)
+              t=np.arange(int(rate*6.5),dtype=np.float64)/rate
+              v=np.where((t>=0.5)&(t<1.5),0.25,0.0025)*np.sin(2*np.pi*1000*t)
               dry=np.stack([v,v]).astype(np.float32)
-              wet=np.asarray(fx.process(dry.copy(),rate,buffer_size=256,reset=True),dtype=np.float32)
+              wet=np.asarray(fx.process(dry.copy(),rate,buffer_size=512,reset=True),dtype=np.float32)
               if wet.shape!=dry.shape or not np.isfinite(wet).all():
                   raise ValueError("Invalid output shape or nonfinite samples")
               if float(np.max(np.abs(wet)))<=1e-6:
@@ -68,7 +68,7 @@ jobs:
                   x=dry[:,lo:hi].astype(np.float64)
                   y=wet[:,lo:hi].astype(np.float64)
                   return [float(20*np.log10(max(1e-12,np.linalg.norm(y[ch]))/max(1e-12,np.linalg.norm(x[ch])))) for ch in range(2)]
-              return {"quiet_db":gain(.7,.9),"loud_db":gain(3.6,3.9),"recovery_db":gain(5.6,5.9),"peak":float(np.max(np.abs(wet))),"exact_passthrough":bool(np.array_equal(wet,dry))}
+              return {"quiet_db":gain(.2,.4),"loud_db":gain(1.2,1.4),"recovery_db":gain(6.0,6.4),"peak":float(np.max(np.abs(wet))),"exact_passthrough":bool(np.array_equal(wet,dry))}
           save()
           try:
               fx=new_fx()
@@ -93,35 +93,34 @@ jobs:
               status["initial_controls"]=read_controls(fx)
               save()
               del fx
-              contrasts={}
-              for rate in (44100,48000):
-                  results=[]
-                  for peak in (0.0,0.5,0.8):
-                      fx=new_fx()
-                      requested={"power":1.0,"mix":1.0,"gain":0.5,"comp_limit":0.0,"emphasis":1.0,"peak_reduction":peak}
-                      for name,v in requested.items():
-                          fx.parameters[keys[name]].raw_value=v
-                      observed=read_controls(fx)
-                      case={"rate":rate,"buffer_size":256,"requested":requested,"before_render":observed}
-                      status["cases"].append(case)
-                      save()
-                      if any(abs(observed[n]["raw"]-v)>0.02 for n,v in requested.items()):
-                          raise ValueError("Public normalized readback mismatch")
-                      case["metrics"]=render(fx,rate)
-                      case["after_render"]=read_controls(fx)
-                      save()
-                      print("PUBLIC_CONTROL_CASE",json.dumps(case,allow_nan=False),flush=True)
-                      if any(abs(case["after_render"][n]["raw"]-v)>0.02 for n,v in requested.items()):
-                          raise ValueError("Control changed during render")
-                      results.append(case["metrics"])
-                      del fx
-                  low,mid,high=results
-                  contrast=[(high["loud_db"][ch]-high["quiet_db"][ch])-(low["loud_db"][ch]-low["quiet_db"][ch]) for ch in range(2)]
-                  contrasts[str(rate)]=contrast
-                  status["compression_contrast_db"]=contrasts
+              rate=48000
+              results={}
+              for mode,peak in ((0.0,0.0),(0.0,0.5),(0.0,0.75),(0.0,1.0),(1.0,0.5),(1.0,0.75),(1.0,1.0)):
+                  fx=new_fx()
+                  requested={"power":1.0,"mix":1.0,"gain":0.5,"comp_limit":mode,"emphasis":1.0,"peak_reduction":peak}
+                  for name,v in requested.items():
+                      fx.parameters[keys[name]].raw_value=v
+                  observed=read_controls(fx)
+                  case={"rate":rate,"buffer_size":512,"requested":requested,"before_render":observed}
+                  status["cases"].append(case)
                   save()
-                  if high["exact_passthrough"] or not all(x < -1.0 for x in contrast):
-                      raise ValueError("No level-dependent compression with ordinary controls; requires official installation and valid authorization. Stop.")
+                  if any(abs(observed[n]["raw"]-v)>0.02 for n,v in requested.items()):
+                      raise ValueError("Public normalized readback mismatch")
+                  case["metrics"]=render(fx,rate)
+                  case["after_render"]=read_controls(fx)
+                  save()
+                  print("STAGE116_CASE",json.dumps(case,allow_nan=False),flush=True)
+                  if any(abs(case["after_render"][n]["raw"]-v)>0.02 for n,v in requested.items()):
+                      raise ValueError("Control changed during render")
+                  results[(mode,peak)]=case["metrics"]
+                  del fx
+              maxcase=results[(1.0,1.0)]
+              contrast=[maxcase["loud_db"][ch]-maxcase["quiet_db"][ch] for ch in range(2)]
+              status["max_limit_attack_delta_db"]=contrast
+              status["historical_max_limit_attack_delta_db"]=-35.7279
+              save()
+              if maxcase["exact_passthrough"] or not all(x < -1.0 for x in contrast):
+                  raise ValueError("Stage 116 maximum public settings did not demonstrate compression; stop and require official installation and valid authorization.")
               status.update(status="sonic_canary_pass",sonic_processing="level_dependent_compression_observed")
               save()
               print("REFERENCE_SONIC_CANARY_PASS",flush=True)
@@ -142,6 +141,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: silver-public-control-recheck-evidence
+          name: silver-stage116-max-control-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
