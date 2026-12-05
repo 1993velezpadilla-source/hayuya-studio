@@ -1,4 +1,4 @@
-name: APEX private REA Silver sonic canary
+name: APEX private REA Silver sonic canary 2
 on:
   push:
     branches: [lab/apex-silver-reference-20261204]
@@ -83,10 +83,11 @@ jobs:
               if status["default_probe"]["exact_passthrough"]:
                   status["default_passthrough_warning"]="Default render is bit-identical to input; do not infer authorization."
                   save()
-              keys=[k for k in fx.parameters if k.replace("_","").casefold()=="peakreduction"]
-              if len(keys)!=1:
-                  raise ValueError("Peak Reduction public parameter not uniquely identified")
-              key=keys[0]
+              key="peak_reduct"
+              if key not in fx.parameters:
+                  raise ValueError("Observed Silver Peak Reduction public parameter missing")
+              # Identity established by initial-parameters.json from run 47478911153.
+              # Use only the ordinary exposed audio control. No licensing intervention.
               status["peak_reduction_parameter"]=key
               status["cases"]=[]
               del fx
@@ -109,7 +110,7 @@ jobs:
                   status.setdefault("compression_contrast_db",{})[str(rate)]=contrast
                   save()
                   if high["exact_passthrough"] or not all(x < -1.0 for x in contrast):
-                      raise ValueError("Level-dependent compression not demonstrated; inspect authorization or ordinary settings")
+                      raise ValueError("Level-dependent compression not demonstrated; stop and inspect normal authorization or routing")
               status.update(status="sonic_canary_pass",sonic_processing="level_dependent_compression_observed")
               save()
               print("REFERENCE_SONIC_CANARY_PASS",flush=True)
@@ -130,6 +131,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: silver-vst3-sonic-canary-evidence
+          name: silver-vst3-sonic-canary-2-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
