@@ -61,6 +61,15 @@ jobs:
               def value(name):
                   return str(getattr(fx,name))
               def set_param(name,v):
+                  p=fx.parameters[name]
+                  opts=list(p.valid_values or [])
+                  status.setdefault("parameter_schema",{})[name]={"options":[str(x) for x in opts],"before":value(name)}
+                  save()
+                  if isinstance(v,bool):
+                      aliases=({"used","enabled","on","true","yes","active"} if v else {"unused","disabled","off","false","no","inactive"})
+                      candidates=[x for x in opts if str(x).strip().lower() in aliases]
+                      if len(candidates)==1:
+                          v=candidates[0]
                   setattr(fx,name,v)
                   return value(name)
               def measure(x,y,sr,f):
@@ -72,7 +81,7 @@ jobs:
                   ref=np.exp(-2j*np.pi*f*t)
                   return float(20*np.log10(max(abs(np.dot(a[0,-n:],ref)),1e-20)/max(abs(np.dot(x[0,-n:],ref)),1e-20)))
               status["parameter_settings"]={}
-              for name,v in [("band_1_used",True),("band_1_enabled",True),("band_1_frequency",1000.0),("band_1_q",1.0),("band_1_dynamics_enabled",False),("band_1_spectral_enabled",False),("bypass",False),("auto_gain",False)]:
+              for name,v in [("band_1_used",True),("band_1_enabled",True),("band_1_frequency",1000.0),("band_1_q",1.0),("band_1_shape","Bell"),("band_1_dynamics_enabled",False),("band_1_spectral_enabled",False),("bypass",False),("auto_gain",False)]:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
