@@ -137,7 +137,7 @@ def main():
             stage="decode_"+str(resolution)
             save(stage)
             t=time.monotonic()
-            axis=np.linspace(-1.01,1.01,resolution,dtype=np.float32)
+            axis=np.linspace(-1.15,1.15,resolution,dtype=np.float32)
             # Stream the coordinate grid instead of allocating all 3D points.
             count=resolution**3
             logits=np.empty(count,dtype=np.float32)
@@ -155,8 +155,8 @@ def main():
             if not lo<0<hi: raise ValueError("No zero crossing at "+str(resolution))
             query_seconds=time.monotonic()-t
             t=time.monotonic()
-            verts,faces,_,_=marching_cubes(logits.reshape((resolution,)*3),level=0,spacing=(2.02/(resolution-1),)*3,gradient_direction="descent",allow_degenerate=False)
-            mesh=trimesh.Trimesh(vertices=verts-1.01,faces=faces,process=False)
+            verts,faces,_,_=marching_cubes(logits.reshape((resolution,)*3),level=0,spacing=(2.30/(resolution-1),)*3,gradient_direction="descent",allow_degenerate=False)
+            mesh=trimesh.Trimesh(vertices=verts-1.15,faces=faces,process=False)
             if len(mesh.faces)<1 or len(mesh.vertices)<3: raise ValueError("Empty mesh")
             finite(mesh.vertices,"vertices")
             if mesh.faces.min()<0 or mesh.faces.max()>=len(mesh.vertices): raise ValueError("Invalid triangle indices")
@@ -164,14 +164,15 @@ def main():
             signed_volume_before=float(mesh.volume)
             trimesh.repair.fix_normals(mesh,multibody=True)
             if not mesh.is_winding_consistent: raise ValueError("Inconsistent triangle winding")
-            if mesh.is_watertight and mesh.volume<=0: raise ValueError("Nonpositive signed volume")
+            if not mesh.is_watertight: raise ValueError("Open mesh: expanded sampling domain insufficient")
+            if mesh.volume<=0: raise ValueError("Nonpositive signed volume")
             target=out/("generated-"+str(resolution)+".glb")
             mesh.export(target,include_normals=True)
             reread=trimesh.load(target,force="scene",process=False)
             if not any(isinstance(g,trimesh.Trimesh) and len(g.faces)>0 for g in reread.geometry.values()): raise ValueError("Invalid exported GLB")
             for g in reread.geometry.values():
                 if isinstance(g,trimesh.Trimesh):
-                    if not g.is_winding_consistent or (g.is_watertight and g.volume<=0): raise ValueError("Exported winding invalid")
+                    if not g.is_winding_consistent or not g.is_watertight or g.volume<=0: raise ValueError("Exported winding invalid")
             record={"signed_volume_before":signed_volume_before,"signed_volume_after":float(mesh.volume),"winding_consistent":bool(mesh.is_winding_consistent),"resolution":resolution,"queried_points":count,"occupancy_range":[lo,hi],"vertices":len(mesh.vertices),"faces":len(mesh.faces),"watertight":bool(mesh.is_watertight),"bounds":mesh.bounds.tolist(),"glb_bytes":target.stat().st_size,"glb_sha256":digest(target),"query_seconds":round(query_seconds,3),"mesh_seconds":round(time.monotonic()-t,3)}
             report["meshes"].append(record)
             print(json.dumps(record),flush=True)
