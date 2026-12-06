@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageDraw
-from huggingface_hub import hf_hub_download, model_info
 from skimage.measure import marching_cubes
 import trimesh
 
@@ -43,6 +42,7 @@ def main():
     p.add_argument("--refine-resolution",type=int,choices=[64,96,128])
     p.add_argument("--threads",type=int,default=2)
     p.add_argument("--image",type=Path)
+    p.add_argument("--weights-dir",type=Path,help="Verified local ONNX weights; no network access or HF client required")
     a=p.parse_args()
     if a.refine_resolution is not None and a.refine_resolution<=a.resolution: p.error("Refinement must exceed base resolution")
     resolutions=[a.resolution]+([a.refine_resolution] if a.refine_resolution else [])
@@ -62,11 +62,16 @@ def main():
     try:
         save("download")
         t=time.monotonic()
-        revision=model_info(REPO,token=False).sha
-        report["model_revision"]=revision
         models={}
+        if a.weights_dir is None:
+            from huggingface_hub import hf_hub_download, model_info
+            revision=model_info(REPO,token=False).sha
+        else:
+            revision="local-sha256-pinned"
+        report["model_revision"]=revision
+        report["weight_source"]="local" if a.weights_dir is not None else "hub"
         for file,expected in WEIGHTS.items():
-            path=hf_hub_download(REPO,file,revision=revision,token=False)
+            path=a.weights_dir/file if a.weights_dir is not None else Path(hf_hub_download(REPO,file,revision=revision,token=False))
             if digest(path)!=expected: raise RuntimeError("Weight SHA256 mismatch: "+file)
             models[file]=Path(path)
         report["verified_weights"]=WEIGHTS
