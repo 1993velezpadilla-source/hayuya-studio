@@ -150,7 +150,7 @@ def main():
             if not lo<0<hi: raise ValueError("No zero crossing at "+str(resolution))
             query_seconds=time.monotonic()-t
             t=time.monotonic()
-            verts,faces,_,_=marching_cubes(logits.reshape((resolution,)*3),level=0,spacing=(2.02/(resolution-1),)*3,gradient_direction="descent",allow_degenerate=False)
+            verts,faces,_,_=marching_cubes(logits.reshape((resolution,)*3),level=0,spacing=(2.02/(resolution-1),)*3,gradient_direction="ascent",allow_degenerate=False)
             mesh=trimesh.Trimesh(vertices=verts-1.01,faces=faces,process=False)
             if len(mesh.faces)<1 or len(mesh.vertices)<3: raise ValueError("Empty mesh")
             finite(mesh.vertices,"vertices")

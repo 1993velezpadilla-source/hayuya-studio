@@ -1,0 +1,36 @@
+name: HAYUYA Tencent Native Dual Admission
+on:
+  push:
+    branches: [research/hayuya-native-dual-v3]
+    paths: ['tools/native-dual.py','.github/workflows/native-dual.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [hunyuan2, mini]
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      CUDA_VISIBLE_DEVICES: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+          pip install 'huggingface_hub>=0.34,<1' pillow trimesh numpy
+          python -m py_compile tools/native-dual.py
+      - run: python tools/native-dual.py --engine ${{ matrix.engine }} --device cpu --probe-only
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Native-Admission-${{ matrix.engine }}
+          path: reports/native/
