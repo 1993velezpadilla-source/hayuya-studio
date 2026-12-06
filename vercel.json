@@ -20,5 +20,10 @@
         }
       ]
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "hayuya-cpu-queue": false
+    }
+  }
 }

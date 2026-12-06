@@ -1,0 +1,22 @@
+name: HAYUYA CPU Queue Contract
+on:
+  push:
+    branches: [feature/hayuya-mini-cpu-v2]
+    paths:
+      - 'api/cpu-job.js'
+      - 'tests/cpu-queue.test.cjs'
+      - 'tools/cpu-queue-worker.py'
+      - 'index.html'
+      - '.github/workflows/cpu-queue-contract.yml'
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/cpu-queue.test.cjs
+      - run: python3 -m py_compile tools/cpu-queue-worker.py tools/mini-cpu-onnx.py

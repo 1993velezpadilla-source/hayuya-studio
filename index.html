@@ -1,23 +1,23 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><title>HAYUYA Studio | Cloud</title>
-<style>
-:root{color-scheme:dark;--bg:#101116;--panel:#181a22;--line:#30323d;--accent:#ad98ff;--muted:#a5a7b6}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f5fb;font:15px system-ui,sans-serif}header{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px}h1{font-size:19px;letter-spacing:.07em;margin:0}small,.muted{color:var(--muted)}main{max-width:1440px;margin:auto;padding:16px}nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}button,a{font:inherit}button{background:var(--panel);border:1px solid var(--line);border-radius:12px;color:inherit;padding:14px 8px;cursor:pointer;min-height:52px}button[aria-pressed=true]{border-color:var(--accent);background:#27223d;color:#e8dfff}button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px;border:1px solid var(--line);border-radius:12px 12px 0 0;background:var(--panel)}a{color:var(--accent)}iframe{width:100%;height:calc(100dvh - 240px);min-height:600px;display:block;border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;background:#fff}p{line-height:1.5;margin:10px 0;font-size:13px}@media(max-width:600px){main{padding:10px}header{padding:14px}h1{font-size:16px}button{font-size:12px;min-height:48px}iframe{height:850px}}
-</style></head>
-<body><header><h1>HAYUYA STUDIO</h1><small>Cloud · 2 engines</small></header><main>
-<nav aria-label="Generation engine">
-<button type="button" data-engine="hunyuan2" aria-pressed="true">Hunyuan3D 2.0</button>
-<button type="button" data-engine="mini" aria-pressed="false">Hunyuan3D Mini</button>
-</nav><div class="bar"><div><strong id="engineName">Hunyuan3D 2.0</strong><br><small id="engineMeta">Tencent · GLB qualification PASS</small></div><a id="direct" href="https://huggingface.co/spaces/tencent/Hunyuan3D-2" target="_blank" rel="noopener noreferrer">Open engine directly</a></div>
-<iframe id="engineFrame" title="Hunyuan3D 2.0 generation workspace" src="https://tencent-hunyuan3d-2.hf.space" allow="fullscreen; clipboard-write" referrerpolicy="no-referrer"></iframe>
-<p class="muted">Images are processed by the selected Hugging Face Space. Mini uses the independent frogleo community Space, not Tencent’s official service. Review the provider before uploading private images. Queue, GPU quota, output formats and generation controls are provider-managed. Download your model before switching engines; switching closes the previous session. If the embedded workspace is blocked, open the engine directly.</p>
-<p class="muted">Review the engine and its dependencies' licenses before commercial use.</p>
-</main><script>
-"use strict";
-const ENGINES=Object.freeze({
- hunyuan2:{name:"Hunyuan3D 2.0",meta:"Tencent · GLB qualification PASS",space:"https://huggingface.co/spaces/tencent/Hunyuan3D-2",url:"https://tencent-hunyuan3d-2.hf.space"},
- mini:{name:"Hunyuan3D Mini",meta:"Community provider frogleo · Mini Turbo declared · GLB PASS",space:"https://huggingface.co/spaces/frogleo/Image-to-3D",url:"https://frogleo-image-to-3d.hf.space"}
-});
-let selected="hunyuan2";
-function selectEngine(id){if(!Object.hasOwn(ENGINES,id)||id===selected)return;const e=ENGINES[id];selected=id;document.querySelectorAll("[data-engine]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.engine===id)));document.getElementById("engineName").textContent=e.name;document.getElementById("engineMeta").textContent=e.meta;document.getElementById("direct").href=e.space;const f=document.getElementById("engineFrame");f.title=e.name+" generation workspace";f.src=e.url;}
-document.querySelectorAll("[data-engine]").forEach(b=>b.addEventListener("click",()=>selectEngine(b.dataset.engine)));
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HAYUYA Studio · Independent</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#101116;color:#f4f3fb;font:15px system-ui}header{border-bottom:1px solid #333;padding:18px}main{max-width:650px;margin:auto;padding:16px}section{background:#191b23;border:1px solid #333;border-radius:14px;padding:16px;margin-bottom:14px}h1,h2{margin:0 0 12px}h1{font-size:19px;letter-spacing:.08em}h2{font-size:16px}label{display:block;margin:12px 0 5px}input,button{width:100%;padding:12px;border:1px solid #393a45;border-radius:10px;background:#22242e;color:inherit;font:inherit}button{margin-top:12px;background:#6648b6;cursor:pointer}button:disabled{opacity:.5}a{color:#b7a5ff}p,small{color:#b3b1c4;line-height:1.5}#status{white-space:pre-wrap;overflow-wrap:anywhere}#preview{max-width:100%;max-height:260px;display:block;margin:12px auto}model-viewer{width:100%;height:320px;background:#111217;border-radius:12px} [hidden]{display:none!important}
+</style></head><body><header><h1>HAYUYA STUDIO</h1><small>Independent Cloud · Hunyuan3D Mini</small></header><main>
+<section><h2>Image to 3D</h2><p>CPU generation without ZeroGPU. The initial test took approximately 20 minutes; high-resolution decoding adds time. Private GitHub job inputs remain in repository history; do not upload sensitive images. Artifacts expire after 14 days.</p>
+<label for="key">Private access key</label><input id="key" type="password" autocomplete="off" placeholder="Access key configured by owner">
+<label for="image">Reference image · PNG / JPG / WebP</label><input id="image" type="file" accept="image/png,image/jpeg,image/webp"><img id="preview" alt="Reference preview" hidden>
+<button id="generate">Generate · Independent CPU</button><button id="refresh">Refresh saved job</button><p id="status" role="status">Ready to submit.</p><a id="run" hidden target="_blank" rel="noopener">Open workflow</a><br><a id="download" hidden target="_blank" rel="noopener">Download GLB package</a></section>
+<section><h2>3D Preview</h2><p>Download and unzip the result, then choose a GLB below. The model stays in your browser.</p><input id="glb" type="file" accept=".glb"><model-viewer id="viewer" camera-controls auto-rotate hidden></model-viewer></section>
+<section><h2>Fast Cloud</h2><p>Hunyuan3D 2.0 and Mini via the existing GPU providers, subject to their quotas.</p><a href="./fast-cloud.html">Open Fast Cloud</a></section></main>
+<script type="module" src="https://unpkg.com/@google/model-viewer@4.1.0/dist/model-viewer.min.js"></script><script>
+"use strict";const $=id=>document.getElementById(id);let job=null,timer=null,previewUrl,modelUrl;
+try{job=JSON.parse(localStorage.getItem("hayuya-cpu-job")||"null")}catch{}
+function show(s){$("status").textContent=s}
+function links(d){for(const [id,k] of [["run","run_url"],["download","download_url"]]){const el=$(id);el.hidden=!d[k];if(d[k])el.href=d[k];}}
+async function call(method,body){const q=method==="GET"?"?id="+encodeURIComponent(job.id)+"&sha="+encodeURIComponent(job.sha):"";const r=await fetch("/api/cpu-job"+q,{method,headers:{"Content-Type":"application/json","x-hayuya-cpu-key":$("key").value},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d}
+function schedule(){clearTimeout(timer);timer=setTimeout(refresh,15000)}
+async function refresh(){clearTimeout(timer);if(!job){show("No saved job.");return}if(!$("key").value){show("Enter your access key to resume job "+job.id);return}try{const d=await call("GET");links(d);show("Job "+job.id+" · "+d.status);if(!["ready","failed","artifact_unavailable"].includes(d.status))schedule()}catch(e){show(e.message+" · use Refresh to retry")}}
+$("image").onchange=()=>{if(previewUrl)URL.revokeObjectURL(previewUrl);const f=$("image").files[0];$("preview").hidden=!f;if(f){previewUrl=URL.createObjectURL(f);$("preview").src=previewUrl}};
+$("glb").onchange=()=>{if(modelUrl)URL.revokeObjectURL(modelUrl);const f=$("glb").files[0];if(f){modelUrl=URL.createObjectURL(f);$("viewer").src=modelUrl;$("viewer").hidden=false}};
+$("refresh").onclick=refresh;
+$("generate").onclick=async()=>{const f=$("image").files[0];if(!f||f.size>3000000){show("Choose an image under 3 MB.");return}if(!$("key").value){show("Access key required.");return}if(job&&!confirm("Start a new job? Save the previous workflow link first."))return;$("generate").disabled=true;try{const b64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(",")[1]);r.onerror=reject;r.readAsDataURL(f)});const d=await call("POST",{image:b64});job={id:d.id,sha:d.sha};localStorage.setItem("hayuya-cpu-job",JSON.stringify(job));links({});show("Queued · "+job.id);schedule()}catch(e){show(e.message)}finally{$("generate").disabled=false}};
+if(job)show("Saved job "+job.id+" · enter key and press Refresh.");
 </script></body></html>

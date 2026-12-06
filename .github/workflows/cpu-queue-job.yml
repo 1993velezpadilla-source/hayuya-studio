@@ -1,0 +1,40 @@
+name: HAYUYA Private CPU Job
+on:
+  push:
+    branches: [hayuya-cpu-queue]
+    paths:
+      - 'cpu-jobs/**'
+permissions:
+  contents: read
+jobs:
+  infer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'onnxruntime>=1.23,<2' 'numpy==2.2.6' 'pillow==11.3.0' 'huggingface_hub>=0.34,<2' 'scikit-image==0.25.2' 'trimesh==4.7.4'
+      - name: Run private CPU job
+        id: job
+        run: python -u tools/cpu-queue-worker.py
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: hayuya-cpu-${{ steps.job.outputs.job_id }}
+          path: |
+            reports/mini-cpu/generated-48.glb
+            reports/mini-cpu/generated-128.glb
+            reports/mini-cpu/result.json
+          if-no-files-found: error
+          retention-days: 14
