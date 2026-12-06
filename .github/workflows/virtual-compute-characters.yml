@@ -1,4 +1,4 @@
-name: Hayuya Virtual Compute V0.4 Real Character Qualification
+name: Hayuya Virtual Compute V0.5 Outward Character Qualification
 on:
   push:
     branches: [research/hayuya-virtual-compute-v0-1]
@@ -57,6 +57,17 @@ jobs:
           p.write_text("".join(kept))
           PY
           (cd portable && sha256sum -c SHA256SUMS)
+          # Original archive verified above; install the versioned engine patch.
+          cp tools/mini-cpu-onnx.py portable/engine.py
+          (cd portable && python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path("SHA256SUMS")
+          lines=p.read_text().splitlines()
+          h=hashlib.sha256(Path("engine.py").read_bytes()).hexdigest()
+          p.write_text("\n".join(h+"  ./engine.py" if line.split(maxsplit=1)[-1]=="./engine.py" else line for line in lines)+"\n")
+          PY
+          )
           mkdir -p reports/mini-cpu
       - name: Offline character generation from restored archive
         env:
@@ -71,14 +82,14 @@ jobs:
           assert r["status"]=="PASS" and r["weight_source"]=="local"
           assert r["provider"]=="CPUExecutionProvider"
           assert [m["resolution"] for m in r["meshes"]]==[48,128]
-          assert all(m["faces"]>0 for m in r["meshes"])
+          assert all(m["faces"]>0 and m["winding_consistent"] and (not m["watertight"] or m["signed_volume_after"]>0) for m in r["meshes"])
           assert r["meshes"][1]["queried_points"]==128**3
           print("RESTORED PORTABLE DUAL RESOLUTION PASS")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Hayuya-VirtualCompute-V04-${{ matrix.character }}
+          name: Hayuya-VirtualCompute-V05-${{ matrix.character }}
           path: reports/mini-cpu/
           if-no-files-found: warn
           retention-days: 14
