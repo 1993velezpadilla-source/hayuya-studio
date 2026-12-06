@@ -1,4 +1,4 @@
-name: Hayuya Virtual Compute V0.5 Outward Character Qualification
+name: Hayuya Virtual Compute V0.6 Closed Character Qualification
 on:
   push:
     branches: [research/hayuya-virtual-compute-v0-1]
@@ -82,14 +82,14 @@ jobs:
           assert r["status"]=="PASS" and r["weight_source"]=="local"
           assert r["provider"]=="CPUExecutionProvider"
           assert [m["resolution"] for m in r["meshes"]]==[48,128]
-          assert all(m["faces"]>0 and m["winding_consistent"] and (not m["watertight"] or m["signed_volume_after"]>0) for m in r["meshes"])
+          assert all(m["faces"]>0 and m["winding_consistent"] and m["watertight"] and m["signed_volume_after"]>0 for m in r["meshes"])
           assert r["meshes"][1]["queried_points"]==128**3
           print("RESTORED PORTABLE DUAL RESOLUTION PASS")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Hayuya-VirtualCompute-V05-${{ matrix.character }}
+          name: Hayuya-VirtualCompute-V06-${{ matrix.character }}
           path: reports/mini-cpu/
           if-no-files-found: warn
           retention-days: 14
