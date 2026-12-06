@@ -1,10 +1,5 @@
 name: HAYUYA TripoSG Provider Discovery
 on:
-  push:
-    branches: [feature/multi-engine-cloud-v1]
-    paths:
-      - tools/discover-triposg.py
-      - .github/workflows/triposg-discovery.yml
   workflow_dispatch:
 permissions:
   contents: read

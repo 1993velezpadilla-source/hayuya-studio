@@ -20,3 +20,6 @@ Default: Hunyuan3D 2.0 (real geometry PASS). Mini points to frogleo/Image-to-3D 
 
 ## V1.5 TripoSG recovery
 Official geometry endpoint failed twice, including a pre-isolated image. Generic RuntimeError does not establish root cause. Public provider discovery is read-only: no credentials, uploads or remote source execution. Candidates are not approved until their source/model declaration, runtime, endpoint, privacy terms and genuine GLB test are reviewed. Do not silently use another model. Hunyuan 2.0 and community Mini remain unchanged.
+
+## V1.6 — two-engine edition (current)
+Owner requested pausing TripoSG. Only Hunyuan3D 2.0 and Mini are visible and selectable; TripoSG is disabled in the manifest and absent from the UI routing table. Historical discovery workflow is manual-only. Prior geometry PASS evidence remains runs 47669915795 and 47670309430. Mini is community-hosted, as disclosed in UI. Native Hayuya remains preserved and hidden. No new inference is claimed for this UI change; local portable and texture validation remain pending. Older sections describe historical versions.

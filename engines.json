@@ -8,8 +8,9 @@
       "space": "VAST-AI/TripoSG",
       "model": "VAST-AI/TripoSG",
       "source": "https://github.com/VAST-AI-Research/TripoSG",
-      "visible": true,
-      "qualification": "remote inference failure"
+      "visible": false,
+      "qualification": "paused by owner; previous remote inference failure",
+      "enabled": false
     },
     {
       "id": "hunyuan2",
@@ -17,7 +18,8 @@
       "model": "tencent/Hunyuan3D-2",
       "source": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2",
       "visible": true,
-      "qualification": "shape GLB PASS run 47669915795"
+      "qualification": "shape GLB PASS run 47669915795",
+      "enabled": true
     },
     {
       "id": "mini",
@@ -28,7 +30,8 @@
       "visible": true,
       "official_space": "tencent/Hunyuan3D-2mini-Turbo",
       "cloud_space": "frogleo/Image-to-3D",
-      "qualification": "community GLB PASS run 47670309430; weights declared, not runtime-attested"
+      "qualification": "community GLB PASS run 47670309430; weights declared, not runtime-attested",
+      "enabled": true
     }
   ],
   "legacy": {
