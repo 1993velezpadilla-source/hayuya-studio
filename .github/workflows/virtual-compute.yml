@@ -1,0 +1,98 @@
+name: Hayuya Virtual Compute V0.1 Offline Qualification
+on:
+  push:
+    branches: [research/hayuya-virtual-compute-v0-1]
+    paths:
+      - '.github/workflows/virtual-compute.yml'
+      - 'tools/mini-cpu-onnx.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Bootstrap private portable bundle
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p portable/weights portable/wheels reports/mini-cpu
+          cp tools/mini-cpu-onnx.py portable/engine.py
+          python -m venv bootstrap
+          bootstrap/bin/pip install 'huggingface_hub>=0.34,<2' 'onnxruntime>=1.23,<2' 'numpy==2.2.6' 'pillow==11.3.0' 'scikit-image==0.25.2' 'trimesh==4.7.4'
+          bootstrap/bin/python - <<'PY'
+          import sys, shutil
+          from pathlib import Path
+          sys.path.insert(0, "portable")
+          import engine
+          from huggingface_hub import hf_hub_download, model_info
+          revision=model_info(engine.REPO,token=False).sha
+          for name, expected in engine.WEIGHTS.items():
+              src=Path(hf_hub_download(engine.REPO,name,revision=revision,token=False))
+              assert engine.digest(src)==expected, name
+              shutil.copyfile(src,Path("portable/weights")/name)
+          Path("portable/SOURCE.txt").write_text(engine.REPO+"@"+revision+"\nTencent Hunyuan3D community license applies. Private owner testing only; verify terms before redistribution.\n")
+          PY
+          python -m venv runtime-build
+          runtime-build/bin/pip install 'onnxruntime>=1.23,<2' 'numpy==2.2.6' 'pillow==11.3.0' 'scikit-image==0.25.2' 'trimesh==4.7.4'
+          runtime-build/bin/pip freeze > portable/requirements.lock
+          runtime-build/bin/pip download --only-binary=:all: -r portable/requirements.lock -d portable/wheels
+          cat > portable/run.sh <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          base="$(cd "$(dirname "$0")" && pwd)"
+          (cd "$base" && sha256sum -c SHA256SUMS)
+          python3.11 -m venv "$base/.venv"
+          "$base/.venv/bin/pip" install --no-index --find-links "$base/wheels" -r "$base/requirements.lock"
+          export CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
+          exec "$base/.venv/bin/python" "$base/engine.py" --weights-dir "$base/weights" "$@"
+          SH
+          chmod +x portable/run.sh
+          (cd portable && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Prove fresh install and complete inference with network disabled
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo unshare --net -- sudo -u "$(id -un)" env PATH="$PATH" HOME="$HOME" bash portable/run.sh --resolution 48 --threads 2 2>&1 | tee reports/mini-cpu/offline.log
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("reports/mini-cpu/result.json").read_text())
+          assert r["status"]=="PASS"
+          assert r["weight_source"]=="local"
+          assert r["provider"]=="CPUExecutionProvider"
+          assert r["meshes"][0]["faces"]>0
+          PY
+      - name: Create private portable archive
+        run: |
+          tar --exclude=portable/.venv --exclude='portable/__pycache__' -cf Hayuya-VirtualCompute-Linux-x64.tar portable
+          sha256sum Hayuya-VirtualCompute-Linux-x64.tar > Hayuya-VirtualCompute-Linux-x64.tar.sha256
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Hayuya-VirtualCompute-Linux-x64
+          path: |
+            Hayuya-VirtualCompute-Linux-x64.tar
+            Hayuya-VirtualCompute-Linux-x64.tar.sha256
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Hayuya-VirtualCompute-offline-report
+          path: reports/mini-cpu/
+          retention-days: 14
+          if-no-files-found: warn
