@@ -1,0 +1,22 @@
+name: HAYUYA TripoSG Provider Discovery
+on:
+  push:
+    branches: [feature/multi-engine-cloud-v1]
+    paths:
+      - tools/discover-triposg.py
+      - .github/workflows/triposg-discovery.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/discover-triposg.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: triposg-provider-inventory
+          path: reports/triposg-discovery/

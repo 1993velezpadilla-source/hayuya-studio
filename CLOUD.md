@@ -17,3 +17,6 @@ The CI browser test checks exactly three buttons, active workspace isolation, sw
 
 ## V1.4 cloud routing
 Default: Hunyuan3D 2.0 (real geometry PASS). Mini points to frogleo/Image-to-3D (community source declares Mini Turbo; real GLB PASS, weights not runtime-attested). TripoSG remains visible with an explicit failure warning. Official Mini source remains the staging target; no portable runtime is certified. Provider attribution is displayed before user uploads. See runs 47669915795 and 47670309430. Textures not certified.
+
+## V1.5 TripoSG recovery
+Official geometry endpoint failed twice, including a pre-isolated image. Generic RuntimeError does not establish root cause. Public provider discovery is read-only: no credentials, uploads or remote source execution. Candidates are not approved until their source/model declaration, runtime, endpoint, privacy terms and genuine GLB test are reviewed. Do not silently use another model. Hunyuan 2.0 and community Mini remain unchanged.
