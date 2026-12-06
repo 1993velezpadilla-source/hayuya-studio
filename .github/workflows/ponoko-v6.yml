@@ -1,0 +1,40 @@
+name: Ponoko V6 Tiled 1024 CPU
+on:
+  push:
+    branches: [research/hayuya-native-dual-v3]
+    paths: ['.github/workflows/ponoko-v6.yml']
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c87becd2b8225728dafa7b09c08f373ffe47286a
+          path: reference-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'onnxruntime>=1.23,<2' 'numpy==2.2.6' 'pillow==11.3.0' 'huggingface_hub>=0.34,<2' 'scikit-image==0.25.2' 'trimesh==4.7.4'
+      - run: python -u tools/ponoko-v6.py --resolution 1024 --threads 2 --image reference-source/cpu-jobs/1f04b6e3e07b1d001c92ebf8d52d8d0c/reference.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ponoko-V6-1024-Tiled-CPU
+          path: |
+            reports/mini-cpu/generated-1024.glb
+            reports/mini-cpu/result.json
+          if-no-files-found: warn
+          retention-days: 14
