@@ -1,7 +1,7 @@
-name: APEX Prism EQ Audit 143.6 tilt calibration
+name: APEX Pro-Q 4 hosted timing pilot
 on:
   push:
-    branches: [lab/apex-prism-eq-reference-20261204]
+    branches: [lab/apex-proq4-competitive-pilot]
     paths: ['.github/workflows/apex-private-reference.yml']
 permissions:
   contents: read
@@ -36,51 +36,6 @@ jobs:
           architecture: x64
       - name: REA Audio Windows host dependencies
         run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-      - name: Compile pinned native Prism EQ core
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          $d=Join-Path $env:RUNNER_TEMP 'prism-native'
-          New-Item -ItemType Directory -Force $d | Out-Null
-          $base='https://raw.githubusercontent.com/1993velezpadilla-source/apex/1667dac2ee917ec2e3b533e6392a8ffcbdf60615/My%20DAW/DAW_Core/Source/ParametricEQCore/'
-          foreach($n in @('ParametricEQEngine.h','ParametricEQBiquad.h','ParametricEQTypes.h')) {
-            Invoke-WebRequest -Uri ($base+$n) -OutFile (Join-Path $d $n)
-          }
-          @'
-          #include "ParametricEQEngine.h"
-          #include <fstream>
-          #include <vector>
-          #include <cstdlib>
-          #include <iostream>
-          using namespace APEX::ParametricEQ;
-          int main(int argc,char** argv){
-           if(argc!=11)return 2;
-           int sr=std::atoi(argv[1]),buf=std::atoi(argv[2]);
-           BandSettings b{}; b.enabled=true; b.shape=static_cast<FilterShape>(std::atoi(argv[3]));
-           b.slopeDbPerOctave=std::atof(argv[4]); b.gainDb=std::atof(argv[5]); b.frequencyHz=std::atof(argv[10]); b.q=std::atof(argv[9]);
-           auto mode=static_cast<DesignMode>(std::atoi(argv[6]));
-           std::ifstream in(argv[7],std::ios::binary); std::ofstream out(argv[8],std::ios::binary);
-           if(!in||!out)return 3;
-           Engine engine; engine.prepare(sr,buf,2); if(!engine.setBand(0,b,mode))return 4;
-           std::vector<float> l(sr*2),r(sr*2);
-           while(in.read(reinterpret_cast<char*>(l.data()),l.size()*sizeof(float))){
-            r=l;engine.reset();
-            for(int i=0;i<sr*2;i+=buf){float* ch[]={l.data()+i,r.data()+i};engine.process(ch,2,std::min(buf,sr*2-i));}
-            out.write(reinterpret_cast<const char*>(l.data()),l.size()*sizeof(float));
-           }
-           return out?0:5;
-          }
-          '@ | Set-Content -Encoding utf8 (Join-Path $d 'probe.cpp')
-          Push-Location $d
-          try {
-            cl.exe /nologo /std:c++17 /O2 /EHsc probe.cpp /Fe:prism-probe.exe
-            if ($LASTEXITCODE -ne 0) { throw 'Native compile failed' }
-          } finally { Pop-Location }
-          "PRISM_PROBE=$d\prism-probe.exe" >> $env:GITHUB_ENV
-          Write-Host 'PRISM_NATIVE_COMPILED'
       - name: Instantiate VST3 using REA Audio host
         shell: pwsh
         run: |
@@ -133,57 +88,32 @@ jobs:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
-              import subprocess
-              status["apex_commit"]="1667dac2ee917ec2e3b533e6392a8ffcbdf60615"
-              status["scope"]="Tilt Shelf and Flat Tilt gain/Q convention comparison; measured actual frequency, gain and Q readbacks. Fixed candidate mappings; characterization only."
+              import time
+              status["scope"]="External hosted timing pilot; not paired Prism benchmark"
               status["measurements"]=[]
-              set_param("processing_mode","Zero Latency")
-              set_param("band_1_slope","12 dB/oct")
-              native_dir=pathlib.Path(os.environ["RUNNER_TEMP"])/"prism-native"
-              inp=native_dir/"input.pcm"
-              dest=native_dir/"output.pcm"
-              def transfer(x,y,sr,hz):
-                  if y.shape!=x.shape or not np.isfinite(y).all(): raise RuntimeError("Invalid PCM")
-                  ref=np.exp(-2j*np.pi*hz*np.arange(sr,dtype=np.float64)/sr)
-                  return np.dot(y[0,-sr:],ref)/np.dot(x[0,-sr:],ref)
-              def db(z): return float(20*np.log10(max(abs(z),1e-20)))
-              for sr in (44100,48000):
-                  t=np.arange(sr*2,dtype=np.float64)/sr
-                  for fc in (250,1000,4000):
-                      actual_fc=float(set_param("band_1_frequency",float(fc)))
-                      freqs=tuple(int(fc*k) for k in (.125,.25,.5,1,2,4) if fc*k<sr*.45)
-                      tones=[(0.05*np.sin(2*np.pi*freq*t)).astype(np.float32) for freq in freqs]
-                      np.concatenate(tones).tofile(inp)
-                      for label,idx in (("Tilt Shelf",7),("Flat Tilt",8)):
-                          set_param("band_1_shape",label)
-                          for g in (-6.0,6.0):
-                              actual_gain=float(set_param("band_1_gain",g))
-                              for q in (.5,1.0,2.0):
-                                  actual_q=float(set_param("band_1_q",q))
-                                  refs=[]
-                                  for freq,mono in zip(freqs,tones):
-                                      x=np.ascontiguousarray(np.tile(mono,(2,1)))
-                                      y=np.asarray(fx(x,sr,buffer_size=256,reset=True))
-                                      refs.append(transfer(x,y,sr,freq))
-                                  for variant,ng,nq in (("original",actual_gain,actual_q),("gain_x2",actual_gain*2,actual_q),("q_shelf",actual_gain,float(np.sqrt(actual_q/2))),("gain_x2_q_shelf",actual_gain*2,float(np.sqrt(actual_q/2)))):
-                                      subprocess.run([os.environ["PRISM_PROBE"],str(sr),"256",str(idx),"12",str(ng),"0",str(inp),str(dest),str(nq),str(actual_fc)],check=True,timeout=60)
-                                      rendered=np.fromfile(dest,dtype=np.float32)
-                                      if rendered.size!=len(freqs)*sr*2 or not np.isfinite(rendered).all(): raise RuntimeError("Invalid native PCM")
-                                      points=[]
-                                      for i,(freq,mono) in enumerate(zip(freqs,tones)):
-                                          x=np.ascontiguousarray(np.tile(mono,(2,1)))
-                                          y=np.ascontiguousarray(np.tile(rendered[i*sr*2:(i+1)*sr*2],(2,1)))
-                                          a=transfer(x,y,sr,freq)
-                                          b=refs[i]
-                                          da,dbb=db(a),db(b)
-                                          points.append({"hz":freq,"native_db":da,"reference_db":dbb,"delta_db":da-dbb,"phase_delta_deg":float(np.angle(a*np.conj(b),deg=True))})
-                                      m={"sr":sr,"fc":fc,"actual_fc":actual_fc,"shape":label,"gain":g,"actual_gain":actual_gain,"q":q,"actual_q":actual_q,"variant":variant,"native_gain":ng,"native_q":nq,"points":points,"rmse_db":float(np.sqrt(np.mean([p["delta_db"]**2 for p in points]))),"max_abs_db":max(abs(p["delta_db"]) for p in points),"phase_rmse_deg":float(np.sqrt(np.mean([p["phase_delta_deg"]**2 for p in points])))}
-                                      status["measurements"].append(m)
-                                      print("TILT_CALIBRATION",json.dumps({k:v for k,v in m.items() if k!="points"}),flush=True)
-                                  save()
-              status["audio_processing_status"]="tilt_calibration_completed"
+              for band in range(1,25):
+                  for suffix,v in [("used",True),("enabled",True),("frequency",100.0*2**((band-1)/3)),("gain",6.0 if band%2 else -4.0),("q",1.0),("shape","Bell"),("dynamics_enabled",False),("spectral_enabled",False)]:
+                      set_param(f"band_{band}_{suffix}",v)
+              status["processing_mode_options"]=[str(x) for x in fx.parameters["processing_mode"].valid_values]
               save()
-              print("TILT_CALIBRATION_COMPLETED",len(status["measurements"]),sum(len(m["points"]) for m in status["measurements"]),flush=True)
+              for mode in ("Zero Latency","Linear Phase"):
+                  set_param("processing_mode",mode)
+                  for sr in (48000,):
+                      for size in (64,128,512):
+                          x=np.random.default_rng(123).normal(0,.03,(2,size)).astype(np.float32)
+                          for k in range(128): fx(x,sr,buffer_size=size,reset=False)
+                          times=[]
+                          for k in range(4096):
+                              start=time.perf_counter_ns()
+                              y=fx(x,sr,buffer_size=size,reset=False)
+                              times.append((time.perf_counter_ns()-start)/1000)
+                              if not np.isfinite(y).all(): raise RuntimeError("Nonfinite output")
+                          m={"mode":mode,"sr":sr,"buffer":size,"bands":24,"p50_us":float(np.median(times)),"p99_us":float(np.percentile(times,99)),"max_us":max(times),"raw_us":times}
+                          status["measurements"].append(m)
+                          print("PROQ4_HOSTED_PILOT",json.dumps({k:v for k,v in m.items() if k!="raw_us"}),flush=True)
+                          save()
+              status["audio_processing_status"]="hosted_pilot_completed"
+              save()
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -203,6 +133,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prism-audit143-6-tilt-evidence
+          name: proq4-hosted-pilot-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
