@@ -1,4 +1,4 @@
-name: APEX Pro-Q 4 isolated phase diagnosis
+name: APEX Pro-Q 4 resolution qualification
 on:
   push:
     branches: [lab/apex-proq4-competitive-pilot]
@@ -88,30 +88,58 @@ jobs:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
-              status["scope"]="Fresh instance phase-mode qualification, continuous render versus reset behavior"
+              import time
+              status["scope"]="Fresh instance resolution matrix, audible gain gate and hosted render timing; host-visible impulse not raw PDC"
               sr=48000
               n=sr*8
               t=np.arange(n,dtype=np.float64)/sr
-              x=np.ascontiguousarray(np.tile((.03*np.sin(2*np.pi*1000*t)).astype(np.float32),(2,1)))
+              tone=np.ascontiguousarray(np.tile((.03*np.sin(2*np.pi*1000*t)).astype(np.float32),(2,1)))
+              impulse=np.zeros((2,n),np.float32)
+              impulse[:,sr*2]=.1
+              noise=np.random.default_rng(123).normal(0,.03,(2,n)).astype(np.float32)
               status["measurements"]=[]
-              for mode in ("Zero Latency","Linear Phase"):
-                  for buf in (64,512):
+              for resolution in ("Low","Medium","High","Very High","Maximum"):
+                  for buf in (64,128,512):
                       fx=pb.load_plugin(os.environ["REFERENCE_VST3"],initialization_timeout=30)
-                      for name,v in [("band_1_used",True),("band_1_enabled",True),("band_1_frequency",1000.0),("band_1_q",1.0),("band_1_shape","Bell"),("band_1_gain",6.0),("band_1_dynamics_enabled",False),("band_1_spectral_enabled",False),("bypass","Not Bypassed"),("auto_gain",False),("processing_mode",mode)]:
+                      for name,v in [("band_1_used",True),("band_1_enabled",True),("band_1_frequency",1000.0),("band_1_q",1.0),("band_1_shape","Bell"),("band_1_gain",6.0),("band_1_dynamics_enabled",False),("band_1_spectral_enabled",False),("bypass","Not Bypassed"),("auto_gain",False),("processing_mode","Linear Phase"),("processing_resolution",resolution)]:
                           set_param(name,v)
-                      readbacks={k:value(k) for k in ("band_1_used","band_1_enabled","band_1_frequency","band_1_gain","band_1_shape","band_1_q","processing_mode","bypass","auto_gain")}
-                      phase_params={k:{"value":value(k),"options":[str(v) for v in fx.parameters[k].valid_values or []]} for k in fx.parameters if ("phase" in k or "latency" in k or "resolution" in k) and not k.startswith("band_")}
-                      for reset in (True,False,False):
-                          y=np.asarray(fx(x,sr,buffer_size=buf,reset=reset))
-                          g=measure(x,y,sr,1000)
-                          m={"mode":mode,"buffer":buf,"reset":reset,"gain_db":g,"gain_error_db":abs(g-6),"pass":abs(g-6)<.5,"readbacks":readbacks,"phase_params":phase_params,"rms":float(np.sqrt(np.mean(y.astype(np.float64)**2)))}
-                          status["measurements"].append(m)
-                          print("PROQ4_PHASE_DIAGNOSTIC",json.dumps(m),flush=True)
-                          save()
-              status["audio_processing_status"]="phase_diagnostic_completed"
-              status["all_gain_checks_pass"]=all(m["pass"] for m in status["measurements"])
+                      if value("processing_mode")!="Linear Phase" or value("processing_resolution")!=resolution: raise RuntimeError("Mode or resolution readback mismatch")
+                      y=np.asarray(fx(tone,sr,buffer_size=buf,reset=True))
+                      g=measure(tone,y,sr,1000)
+                      h=np.asarray(fx(impulse,sr,buffer_size=buf,reset=True))[0]
+                      if not np.isfinite(h).all(): raise RuntimeError("Nonfinite impulse")
+                      peak=int(np.argmax(np.abs(h)))
+                      delta=h.astype(np.float64).copy()
+                      delta[peak]=0
+                      active=np.flatnonzero(np.abs(delta)>1e-6)
+                      m={"resolution":resolution,"buffer":buf,"gain_db":g,"gain_pass":abs(g-6)<.5,"host_visible_peak_offset_samples":peak-sr*2,"impulse_support_samples":int(active[-1]-active[0]+1) if len(active) else 0,"impulse_peak":float(abs(h[peak]))}
+                      status["measurements"].append(m)
+                      save()
+                      if not m["gain_pass"]: raise RuntimeError("Audible gain gate failed")
+                      for band in range(1,25):
+                          for suffix,v in [("used",True),("enabled",True),("frequency",100.0*2**((band-1)/3)),("gain",6.0 if band%2 else -4.0),("q",1.0),("shape","Bell"),("dynamics_enabled",False),("spectral_enabled",False)]:
+                              set_param(f"band_{band}_{suffix}",v)
+                      h=np.asarray(fx(impulse,sr,buffer_size=buf,reset=True))[0]
+                      spec=np.fft.rfft(h.astype(np.float64))
+                      freq=np.fft.rfftfreq(n,1/sr)
+                      points=[{"hz":f,"db":float(20*np.log10(max(abs(spec[np.argmin(abs(freq-f))])/.1,1e-20)))} for f in (50,100,200,400,800,1600,3200,6400,12800,20000)]
+                      m["response"]=points
+                      m["band_readbacks"]=[{k:value(f"band_{b}_{k}") for k in ("used","enabled","frequency","gain","q","shape")} for b in range(1,25)]
+                      save()
+                      if not np.isfinite(h).all() or max(abs(p["db"]) for p in points)<.5: raise RuntimeError("24-band response gate failed")
+                      times=[]
+                      fx(noise,sr,buffer_size=buf,reset=False)
+                      for rep in range(5):
+                          start=time.perf_counter_ns()
+                          z=np.asarray(fx(noise,sr,buffer_size=buf,reset=False))
+                          times.append((time.perf_counter_ns()-start)/1000/(n/buf))
+                          if z.shape!=noise.shape or not np.isfinite(z).all(): raise RuntimeError("Invalid timed output")
+                      m["mean_us_per_host_block_trials"]=times
+                      m["median_mean_us_per_host_block"]=float(np.median(times))
+                      print("PROQ4_RESOLUTION_MATRIX",json.dumps({k:v for k,v in m.items() if k!="band_readbacks"}),flush=True)
+                      save()
+              status["audio_processing_status"]="resolution_matrix_completed"
               save()
-              if not status["all_gain_checks_pass"]: raise RuntimeError("One or more audible gain checks failed")
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
@@ -131,6 +159,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: proq4-phase-diagnostic-evidence
+          name: proq4-resolution-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
