@@ -1,4 +1,4 @@
-name: APEX Pro-Q 4 hosted timing pilot
+name: APEX Pro-Q 4 audible transfer qualification
 on:
   push:
     branches: [lab/apex-proq4-competitive-pilot]
@@ -88,31 +88,49 @@ jobs:
                   status["parameter_settings"][name]=set_param(name,v)
               status["band_shape"]=value("band_1_shape")
               save()
-              import time
-              status["scope"]="External hosted timing pilot; not paired Prism benchmark"
-              status["measurements"]=[]
-              for band in range(1,25):
-                  for suffix,v in [("used",True),("enabled",True),("frequency",100.0*2**((band-1)/3)),("gain",6.0 if band%2 else -4.0),("q",1.0),("shape","Bell"),("dynamics_enabled",False),("spectral_enabled",False)]:
-                      set_param(f"band_{band}_{suffix}",v)
-              status["processing_mode_options"]=[str(x) for x in fx.parameters["processing_mode"].valid_values]
+              status["scope"]="Verify audible transfer and host-visible impulse alignment before competitive timing"
+              sr=48000
+              n=sr*4
+              t=np.arange(n,dtype=np.float64)/sr
+              impulse=np.zeros((2,n),np.float32)
+              impulse[:,sr]=0.1
+              status["phase_modes"]=[str(x) for x in fx.parameters["processing_mode"].valid_values]
+              status["phase_related_parameters"]={k:{"value":value(k),"options":[str(x) for x in fx.parameters[k].valid_values or []]} for k in fx.parameters if ("phase" in k or "latency" in k or "resolution" in k) and not k.startswith("band_")}
               save()
+              def render(x,buf):
+                  y=np.asarray(fx(x,sr,buffer_size=buf,reset=True))
+                  if y.shape!=x.shape or not np.isfinite(y).all(): raise RuntimeError("Invalid render")
+                  return y
               for mode in ("Zero Latency","Linear Phase"):
                   set_param("processing_mode",mode)
-                  for sr in (48000,):
-                      for size in (64,128,512):
-                          x=np.random.default_rng(123).normal(0,.03,(2,size)).astype(np.float32)
-                          for k in range(128): fx(x,sr,buffer_size=size,reset=False)
-                          times=[]
-                          for k in range(4096):
-                              start=time.perf_counter_ns()
-                              y=fx(x,sr,buffer_size=size,reset=False)
-                              times.append((time.perf_counter_ns()-start)/1000)
-                              if not np.isfinite(y).all(): raise RuntimeError("Nonfinite output")
-                          m={"mode":mode,"sr":sr,"buffer":size,"bands":24,"p50_us":float(np.median(times)),"p99_us":float(np.percentile(times,99)),"max_us":max(times),"raw_us":times}
-                          status["measurements"].append(m)
-                          print("PROQ4_HOSTED_PILOT",json.dumps({k:v for k,v in m.items() if k!="raw_us"}),flush=True)
-                          save()
-              status["audio_processing_status"]="hosted_pilot_completed"
+                  if value("processing_mode")!=mode: raise RuntimeError("Phase readback mismatch")
+                  set_param("band_1_gain",6.0)
+                  y=render(np.ascontiguousarray(np.tile((.03*np.sin(2*np.pi*1000*t)).astype(np.float32),(2,1))),64)
+                  x=np.ascontiguousarray(np.tile((.03*np.sin(2*np.pi*1000*t)).astype(np.float32),(2,1)))
+                  g=measure(x,y,sr,1000)
+                  h=render(impulse,64)[0]
+                  peak=int(np.argmax(np.abs(h)))
+                  m={"mode":mode,"single_band_gain_db":g,"host_visible_peak_offset_samples":peak-sr,"impulse_peak":float(abs(h[peak])),"impulse_energy":float(np.sum(h.astype(np.float64)**2))}
+                  print("PROQ4_SINGLE_BAND",json.dumps(m),flush=True)
+                  status["measurements"].append(m)
+                  save()
+                  if abs(g-6)>0.5: raise RuntimeError("Single band audible gain failed")
+                  for band in range(1,25):
+                      for suffix,v in [("used",True),("enabled",True),("frequency",100.0*2**((band-1)/3)),("gain",6.0 if band%2 else -4.0),("q",1.0),("shape","Bell"),("dynamics_enabled",False),("spectral_enabled",False)]:
+                          set_param(f"band_{band}_{suffix}",v)
+                  readbacks=[{k:value(f"band_{b}_{k}") for k in ("used","enabled","frequency","gain","q","shape","dynamics_enabled","spectral_enabled")} for b in range(1,25)]
+                  y=render(impulse,64)[0]
+                  peak=int(np.argmax(np.abs(y)))
+                  spec=np.fft.rfft(y.astype(np.float64))
+                  freq=np.fft.rfftfreq(n,1/sr)
+                  points=[{"hz":f,"db":float(20*np.log10(max(abs(spec[np.argmin(abs(freq-f))])/.1,1e-20)))} for f in (50,100,200,400,800,1600,3200,6400,12800,20000)]
+                  m={"mode":mode,"bands":24,"readbacks":readbacks,"host_visible_peak_offset_samples":peak-sr,"response":points,"impulse_energy":float(np.sum(y.astype(np.float64)**2))}
+                  status["measurements"].append(m)
+                  print("PROQ4_24_BAND_RESPONSE",json.dumps({k:v for k,v in m.items() if k!="readbacks"}),flush=True)
+                  save()
+                  if max(abs(p["db"]) for p in points)<0.5: raise RuntimeError("24 band transfer indistinguishable from flat")
+                  for b in range(2,25): set_param(f"band_{b}_used",False)
+              status["audio_processing_status"]="audible_transfer_verified"
               save()
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
@@ -133,6 +151,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: proq4-hosted-pilot-evidence
+          name: proq4-transfer-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
