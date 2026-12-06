@@ -14,3 +14,6 @@ The original index is preserved as legacy-studio.html; existing hub.js, hub.css 
 The CI browser test checks exactly three buttons, active workspace isolation, switching, fallback links and preservation of the legacy page using intercepted requests. It does NOT prove upstream GPU generation. Run one real image-to-GLB generation per engine before production certification. Check license terms, including Tencent's non-commercial terms in its Space source and TripoSG's texture/background-removal dependencies, before commercial deployment.
  
 2.5 is intentionally not listed: no public installable weights verified. 2.0 is the requested fallback.
+
+## V1.4 cloud routing
+Default: Hunyuan3D 2.0 (real geometry PASS). Mini points to frogleo/Image-to-3D (community source declares Mini Turbo; real GLB PASS, weights not runtime-attested). TripoSG remains visible with an explicit failure warning. Official Mini source remains the staging target; no portable runtime is certified. Provider attribution is displayed before user uploads. See runs 47669915795 and 47670309430. Textures not certified.

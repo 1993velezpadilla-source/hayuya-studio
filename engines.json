@@ -1,21 +1,23 @@
 {
   "schema": 1,
   "mode": "remote",
-  "default": "triposg",
+  "default": "hunyuan2",
   "engines": [
     {
       "id": "triposg",
       "space": "VAST-AI/TripoSG",
       "model": "VAST-AI/TripoSG",
       "source": "https://github.com/VAST-AI-Research/TripoSG",
-      "visible": true
+      "visible": true,
+      "qualification": "remote inference failure"
     },
     {
       "id": "hunyuan2",
       "space": "tencent/Hunyuan3D-2",
       "model": "tencent/Hunyuan3D-2",
       "source": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2",
-      "visible": true
+      "visible": true,
+      "qualification": "shape GLB PASS run 47669915795"
     },
     {
       "id": "mini",
@@ -23,7 +25,10 @@
       "model": "tencent/Hunyuan3D-2mini",
       "subfolder": "hunyuan3d-dit-v2-mini-turbo",
       "source": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2",
-      "visible": true
+      "visible": true,
+      "official_space": "tencent/Hunyuan3D-2mini-Turbo",
+      "cloud_space": "frogleo/Image-to-3D",
+      "qualification": "community GLB PASS run 47670309430; weights declared, not runtime-attested"
     }
   ],
   "legacy": {
