@@ -1,0 +1,40 @@
+name: Ponoko V3 Smooth Shading
+on:
+  push:
+    branches: [research/hayuya-native-dual-v3]
+    paths: ['.github/workflows/ponoko-smooth.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smooth:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ponoko-128-Polished-GLB
+          run-id: 47688891781
+          github-token: ${{ github.token }}
+          path: input
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install trimesh==4.11.1 numpy==2.3.5 scipy==1.17.0
+      - run: |
+          python - <<'PY'
+          import trimesh, numpy as np, json, struct
+          m=trimesh.load('input/ponoko-128-polished.glb',force='scene',process=False).to_geometry()
+          assert len(m.faces)==143212
+          m.visual=trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(baseColorFactor=[220,220,220,255],metallicFactor=0.,roughnessFactor=.8,alphaMode='OPAQUE',doubleSided=False))
+          b=trimesh.exchange.gltf.export_glb(m.scene(),include_normals=True,unitize_normals=True)
+          n=struct.unpack_from('<I',b,12)[0]; j=json.loads(b[20:20+n])
+          assert all('NORMAL' in p['attributes'] for mesh in j['meshes'] for p in mesh['primitives'])
+          open('ponoko-128-smooth-normals.glb','wb').write(b)
+          q=trimesh.load('ponoko-128-smooth-normals.glb',force='scene',process=False).to_geometry()
+          assert q.is_watertight and q.is_winding_consistent and np.array_equal(q.faces,m.faces) and np.array_equal(q.vertices,m.vertices)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ponoko-V3-Smooth-GLB
+          path: ponoko-128-smooth-normals.glb
+          if-no-files-found: error
