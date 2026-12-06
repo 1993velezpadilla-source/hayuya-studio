@@ -1,0 +1,64 @@
+name: Hayuya Virtual Compute V0.2 Portable Reuse
+on:
+  push:
+    branches: [research/hayuya-virtual-compute-v0-1]
+    paths:
+      - '.github/workflows/virtual-compute-reuse.yml'
+  workflow_dispatch:
+    inputs:
+      bundle_run:
+        description: 'Source run containing the certified portable archive'
+        default: '47678289960'
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reuse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      HF_HUB_OFFLINE: "1"
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore certified engine without downloading checkpoints
+        uses: actions/download-artifact@v4
+        with:
+          name: Hayuya-VirtualCompute-Linux-x64
+          run-id: ${{ inputs.bundle_run || '47678289960' }}
+          github-token: ${{ github.token }}
+          path: bundle
+      - name: Verify and extract
+        run: |
+          set -euxo pipefail
+          (cd bundle && sha256sum -c Hayuya-VirtualCompute-Linux-x64.tar.sha256)
+          tar -xf bundle/Hayuya-VirtualCompute-Linux-x64.tar
+          (cd portable && sha256sum -c SHA256SUMS)
+          mkdir -p reports/mini-cpu
+      - name: Offline dual-resolution generation from restored archive
+        run: |
+          set -euxo pipefail
+          sudo unshare --net -- sudo -u "$(id -un)" env PATH="$PATH" HOME="$HOME" bash portable/run.sh --resolution 48 --refine-resolution 128 --threads 2 2>&1 | tee reports/mini-cpu/offline.log
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("reports/mini-cpu/result.json").read_text())
+          assert r["status"]=="PASS" and r["weight_source"]=="local"
+          assert r["provider"]=="CPUExecutionProvider"
+          assert [m["resolution"] for m in r["meshes"]]==[48,128]
+          assert all(m["faces"]>0 for m in r["meshes"])
+          assert r["meshes"][1]["queried_points"]==128**3
+          print("RESTORED PORTABLE DUAL RESOLUTION PASS")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Hayuya-VirtualCompute-V02-dual-resolution
+          path: reports/mini-cpu/
+          if-no-files-found: warn
+          retention-days: 14
