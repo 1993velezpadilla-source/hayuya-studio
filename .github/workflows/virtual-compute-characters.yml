@@ -1,4 +1,4 @@
-name: Hayuya Virtual Compute V0.6 Closed Character Qualification
+name: Hayuya Virtual Compute V0.7 Field Orientation Qualification
 on:
   push:
     branches: [research/hayuya-virtual-compute-v0-1]
@@ -75,6 +75,19 @@ jobs:
         run: |
           set -euxo pipefail
           sudo unshare --net -- sudo -u "$(id -un)" env PATH="$PATH" HOME="$HOME" bash portable/run.sh --image "$REFERENCE_IMAGE" --resolution 48 --refine-resolution 128 --threads 2 2>&1 | tee reports/mini-cpu/offline.log
+          portable/.venv/bin/python - <<'PY'
+          import sys
+          sys.path.insert(0,"portable")
+          import engine
+          import numpy as np
+          a=np.linspace(-1.15,1.15,48)
+          x,y,z=np.meshgrid(a,a,a,indexing="ij")
+          field=0.7**2-x*x-y*y-z*z
+          for sign in (1,-1):
+              m,_,p=engine.reconstruct_outward(field*sign,1.15)
+              assert m.is_watertight and m.volume>0 and p==sign
+          print("BOTH FIELD POLARITIES PASS")
+          PY
           python - <<'PY'
           import json
           from pathlib import Path
@@ -89,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Hayuya-VirtualCompute-V06-${{ matrix.character }}
+          name: Hayuya-VirtualCompute-V07-${{ matrix.character }}
           path: reports/mini-cpu/
           if-no-files-found: warn
           retention-days: 14
