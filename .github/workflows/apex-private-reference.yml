@@ -1,7 +1,7 @@
 name: APEX private REA Windows load
 on:
   push:
-    branches: [lab/apex-precision-c-reference-20261204]
+    branches: [lab/apex-proq4-rea-vs]
     paths: ['.github/workflows/apex-private-reference.yml']
 permissions:
   contents: read
@@ -18,15 +18,15 @@ jobs:
           $out=Join-Path $env:RUNNER_TEMP 'apex-reference-evidence'
           New-Item -ItemType Directory -Force $dir,$out | Out-Null
           '{"status":"download_pending"}' | Set-Content (Join-Path $out 'status.json')
-          $page=Invoke-WebRequest -Uri 'https://www.mediafire.com/file/7wv8hyztvgiehhn/FabFilter+Pro-C+2.vst3/file' -UseBasicParsing
+          $page=Invoke-WebRequest -Uri 'https://www.mediafire.com/file/ru3p1v5pj2wngxe/FabFilter_Pro-Q_4.vst3/file' -UseBasicParsing
           $button=$page.Links | Where-Object { $_.id -eq 'downloadButton' } | Select-Object -First 1
           if (!$button -or !$button.href) { throw 'Download button unavailable' }
           $uri=[uri]$button.href
           if ($uri.Scheme -cne 'https' -or !$uri.Host.EndsWith('.mediafire.com',[StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected download host' }
-          $file=Join-Path $dir 'FabFilter Pro-C 2.vst3'
+          $file=Join-Path $dir 'FabFilter Pro-Q 4.vst3'
           Invoke-WebRequest -Uri $uri -OutFile $file -UseBasicParsing
-          if ((Get-Item -LiteralPath $file).Length -ne 2798592) { throw 'Size mismatch' }
-          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine '9c7ff396b7b503e9ac43b9031d3c73169597c426b79106674349f363455aa3d2') { throw 'SHA256 mismatch' }
+          if ((Get-Item -LiteralPath $file).Length -ne 4575232) { throw 'Size mismatch' }
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine 'b2f60a936d6949b8c0dae0342ca639df726d1c765bb6e9c0d781b8bd93ee6f4c') { throw 'SHA256 mismatch' }
           "REFERENCE_VST3=$file" >> $env:GITHUB_ENV
           '{"status":"exact_binary_verified"}' | Set-Content (Join-Path $out 'status.json')
           Write-Host 'EXACT_BINARY_VERIFIED'
@@ -50,7 +50,7 @@ jobs:
           try:
               fx=pb.load_plugin(os.environ["REFERENCE_VST3"], initialization_timeout=30)
               assert fx.is_effect and not fx.is_instrument
-              status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters),license_status="not_independently_verified")
+              status.update(status="loaded",plugin=fx.name,is_effect=bool(fx.is_effect),is_instrument=bool(fx.is_instrument),parameter_names=list(fx.parameters),audio_processing_status="not_tested",license_status="not_independently_verified")
               save()
               print("REFERENCE_LOADED",fx.name,flush=True)
           except Exception as e:
