@@ -1,4 +1,4 @@
-name: HAYUYA Mini CPU Independent Qualification
+name: HAYUYA Mini CPU Shared Latent Refinement
 on:
   push:
     branches: [feature/hayuya-mini-cpu-v2]
@@ -42,10 +42,10 @@ jobs:
         run: |
           mkdir -p reports/mini-cpu
           set -o pipefail
-          timeout 80m python -u tools/mini-cpu-onnx.py --resolution 48 --threads 2 2>&1 | tee reports/mini-cpu/runtime.log
+          timeout 80m python -u tools/mini-cpu-onnx.py --resolution 48 --refine-resolution 128 --threads 2 2>&1 | tee reports/mini-cpu/runtime.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: HAYUYA-Mini-CPU-Qualification
+          name: HAYUYA-Mini-CPU-Shared-Latent-Refinement
           path: reports/mini-cpu/
           if-no-files-found: warn

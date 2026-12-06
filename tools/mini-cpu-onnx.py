@@ -40,12 +40,15 @@ def session(path,threads):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--resolution",type=int,default=48,choices=[32,48,64,96,128])
+    p.add_argument("--refine-resolution",type=int,choices=[64,96,128])
     p.add_argument("--threads",type=int,default=2)
     p.add_argument("--image",type=Path)
     a=p.parse_args()
+    if a.refine_resolution is not None and a.refine_resolution<=a.resolution: p.error("Refinement must exceed base resolution")
+    resolutions=[a.resolution]+([a.refine_resolution] if a.refine_resolution else [])
     out=Path("reports/mini-cpu")
     out.mkdir(parents=True,exist_ok=True)
-    report={"status":"FAIL","engine":"Hunyuan3D-2mini-Turbo ONNX","provider":"CPUExecutionProvider","ort":ort.__version__,"resolution":a.resolution,"latents":3072,"seed":1234,"stages":{}}
+    report={"status":"FAIL","engine":"Hunyuan3D-2mini-Turbo ONNX","provider":"CPUExecutionProvider","ort":ort.__version__,"resolution":a.resolution,"resolutions":resolutions,"meshes":[],"latents":3072,"seed":1234,"stages":{}}
     start=time.monotonic()
     def save(stage):
         report["stage"]=stage
@@ -112,6 +115,9 @@ def main():
         del s,cond,v
         gc.collect()
         complete("dit",t)
+        checkpoint=out/"latents.npy"
+        np.save(checkpoint,x,allow_pickle=False)
+        report["latent_checkpoint"]={"sha256":digest(checkpoint),"shape":list(x.shape),"dtype":str(x.dtype),"image_sha256":report["image_sha256"],"model_revision":revision,"seed":1234,"guidance":5.0,"sigmas":sigmas.tolist()}
         save("vae_kv")
         t=time.monotonic()
         s=session(models["vae_kv.onnx"],a.threads)
@@ -121,39 +127,48 @@ def main():
         gc.collect()
         complete("vae_kv",t)
         save("vae_query")
-        t=time.monotonic()
         s=session(models["vae_query.onnx"],a.threads)
-        axis=np.linspace(-1.01,1.01,a.resolution,dtype=np.float32)
-        points=np.stack(np.meshgrid(axis,axis,axis,indexing="ij"),axis=-1).reshape(-1,3)
-        logits=np.empty(len(points),dtype=np.float32)
-        for i in range(0,len(points),1024):
-            batch=points[i:i+1024]
-            y=s.run(["logits"],{"points":batch[None],"k":k,"v":v})[0].reshape(-1)
-            finite(y,"occupancy")
-            if len(y)!=len(batch): raise ValueError("Query output length mismatch")
-            logits[i:i+len(batch)]=y
-            if i%(1024*16)==0:
-                report["queried_points"]=i+len(batch)
-                save("vae_query")
-        report["queried_points"]=len(points)
-        report["occupancy_range"]=[float(logits.min()),float(logits.max())]
-        del s,k,v,points
-        gc.collect()
-        complete("vae_query",t)
-        save("mesh")
-        t=time.monotonic()
-        if not logits.min()<0<logits.max(): raise ValueError("No zero crossing; no generated surface")
-        verts,faces,_,_=marching_cubes(logits.reshape((a.resolution,)*3),level=0,spacing=(2.02/(a.resolution-1),)*3,gradient_direction="descent",allow_degenerate=False)
-        mesh=trimesh.Trimesh(vertices=verts-1.01,faces=faces,process=False)
-        if len(mesh.faces)<1 or len(mesh.vertices)<3: raise ValueError("Empty mesh")
-        finite(mesh.vertices,"vertices")
-        target=out/"generated.glb"
-        mesh.export(target)
-        reread=trimesh.load(target,force="scene",process=False)
-        if not any(isinstance(g,trimesh.Trimesh) and len(g.faces)>0 for g in reread.geometry.values()): raise ValueError("Invalid exported GLB")
-        report.update(vertices=len(mesh.vertices),faces=len(mesh.faces),glb_bytes=target.stat().st_size,glb_sha256=digest(target),status="PASS")
-        complete("mesh",t)
+        for resolution in resolutions:
+            stage="decode_"+str(resolution)
+            save(stage)
+            t=time.monotonic()
+            axis=np.linspace(-1.01,1.01,resolution,dtype=np.float32)
+            # Stream the coordinate grid instead of allocating all 3D points.
+            count=resolution**3
+            logits=np.empty(count,dtype=np.float32)
+            for i in range(0,count,1024):
+                idx=np.arange(i,min(i+1024,count),dtype=np.int64)
+                batch=np.stack((axis[idx//(resolution**2)],axis[(idx//resolution)%resolution],axis[idx%resolution]),axis=-1)
+                y=s.run(["logits"],{"points":batch[None],"k":k,"v":v})[0].reshape(-1)
+                finite(y,"occupancy")
+                if len(y)!=len(batch): raise ValueError("Query output length mismatch")
+                logits[i:i+len(batch)]=y
+                if i%(1024*64)==0:
+                    report["queried_points"]=i+len(batch)
+                    save(stage)
+            lo,hi=float(logits.min()),float(logits.max())
+            if not lo<0<hi: raise ValueError("No zero crossing at "+str(resolution))
+            query_seconds=time.monotonic()-t
+            t=time.monotonic()
+            verts,faces,_,_=marching_cubes(logits.reshape((resolution,)*3),level=0,spacing=(2.02/(resolution-1),)*3,gradient_direction="descent",allow_degenerate=False)
+            mesh=trimesh.Trimesh(vertices=verts-1.01,faces=faces,process=False)
+            if len(mesh.faces)<1 or len(mesh.vertices)<3: raise ValueError("Empty mesh")
+            finite(mesh.vertices,"vertices")
+            if mesh.faces.min()<0 or mesh.faces.max()>=len(mesh.vertices): raise ValueError("Invalid triangle indices")
+            target=out/("generated-"+str(resolution)+".glb")
+            mesh.export(target)
+            reread=trimesh.load(target,force="scene",process=False)
+            if not any(isinstance(g,trimesh.Trimesh) and len(g.faces)>0 for g in reread.geometry.values()): raise ValueError("Invalid exported GLB")
+            record={"resolution":resolution,"queried_points":count,"occupancy_range":[lo,hi],"vertices":len(mesh.vertices),"faces":len(mesh.faces),"watertight":bool(mesh.is_watertight),"bounds":mesh.bounds.tolist(),"glb_bytes":target.stat().st_size,"glb_sha256":digest(target),"query_seconds":round(query_seconds,3),"mesh_seconds":round(time.monotonic()-t,3)}
+            report["meshes"].append(record)
+            print(json.dumps(record),flush=True)
+            save(stage+"_complete")
+            del logits,mesh,verts,faces,reread
+            gc.collect()
+        del s,k,v
+        report["status"]="PASS"
         save("complete")
+        print(json.dumps(report,indent=2),flush=True)
     except Exception as exc:
         report.update(status="FAIL",error_type=type(exc).__name__,error=str(exc)[:1000])
         save(report.get("stage","failed"))
