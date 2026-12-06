@@ -9,6 +9,17 @@ function authorized(req,key){
  const b=crypto.createHash("sha256").update(key).digest();
  return crypto.timingSafeEqual(a,b);
 }
+// Session mode is opt-in and restricted to the unique Vercel preview URL.
+ // Vercel Deployment Protection is the authentication boundary, not a spoofable identity header.
+function previewSession(req,env){
+ if(env.HAYUYA_CPU_VERCEL_SESSION!=="1"||env.VERCEL_ENV!=="preview"||env.VERCEL_GIT_COMMIT_REF!=="feature/hayuya-mini-cpu-v2")return false;
+ const host=env.VERCEL_URL;
+ if(typeof host!=="string"||!/^hayuya-studio-[a-z0-9-]+-xziel-zombies\.vercel\.app$/.test(host))return false;
+ if(req.headers.host!==host||req.headers["x-hayuya-client"]!=="studio-v2")return false;
+ if(req.headers["sec-fetch-site"]!=="same-origin")return false;
+ if(req.method==="POST"&&req.headers.origin!=="https://"+host)return false;
+ return true;
+}
 function imageKind(b){
  if(b.length>=8&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return "png";
  if(b.length>=3&&b[0]===255&&b[1]===216&&b[2]===255)return "jpg";
@@ -17,16 +28,23 @@ function imageKind(b){
 }
 function createHandler({fetcher=global.fetch,env=process.env}={}){
  async function gh(path,method="GET",body){
-  const r=await fetcher(BASE+path,{method,headers:{"Accept":"application/vnd.github+json","Authorization":"Bearer "+env.HAYUYA_CPU_GITHUB_TOKEN,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json","User-Agent":"Hayuya-CPU-Queue"},...(body?{body:JSON.stringify(body)}:{})});
+  const r=await fetcher(BASE+path,{method,headers:{"Accept":"application/vnd.github+json","Authorization":"Bearer "+(env.HAYUYA_CPU_GITHUB_TOKEN||env.HAYUYA_GITHUB_TOKEN),"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json","User-Agent":"Hayuya-CPU-Queue"},...(body?{body:JSON.stringify(body)}:{})});
   if(!r.ok){const e=new Error("GitHub request failed");e.status=r.status;throw e;}return r.json();
  }
  return async function(req,res){
   res.setHeader("Cache-Control","no-store");
   if(!["POST","GET"].includes(req.method))return res.status(405).json({error:"Method not allowed"});
   const key=env.HAYUYA_CPU_ACCESS_KEY;
-  if(!key||key.length<24||!env.HAYUYA_CPU_GITHUB_TOKEN||env.HAYUYA_CPU_QUEUE_ENABLED!=="1")return res.status(503).json({error:"Private CPU queue not configured or enabled"});
-  if(!authorized(req,key))return res.status(401).json({error:"Invalid access key"});
+  const session=previewSession(req,env);
+  if(!(env.HAYUYA_CPU_GITHUB_TOKEN||env.HAYUYA_GITHUB_TOKEN)||env.HAYUYA_CPU_QUEUE_ENABLED!=="1")return res.status(503).json({error:"Private CPU queue not configured or enabled"});
+  if(!session&&(!key||key.length<24||!authorized(req,key)))return res.status(401).json({error:"Use the protected preview URL or enter the private access key"});
   try{
+   if(req.method==="GET"&&req.query?.health==="1"){
+    const info=await gh("");
+    if(info.private!==true)return res.status(503).json({error:"Private repository required"});
+    await gh("/actions/runs?per_page=1");
+    return res.status(200).json({ready:true,authentication:session?"vercel-preview":"access-key",write_permission_reported:info.permissions?.push===true});
+   }
    if(req.method==="POST"){
     const body=req.body||{}, b64=body.image;
     if(typeof b64!=="string"||b64.length>4_000_000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b64))return res.status(400).json({error:"Invalid image or size"});
