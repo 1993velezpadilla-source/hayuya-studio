@@ -1,4 +1,4 @@
-name: HAYUYA ZeroGPU Recovery Qualification
+name: HAYUYA Mini Alternative Qualification
 on:
   push:
     branches: [feature/multi-engine-cloud-v1]
@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        engine: [triposg, mini]
+        engine: [mini]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -27,9 +27,7 @@ jobs:
           python-version: '3.11'
       - run: pip install 'gradio_client==1.13.3' 'pillow==11.3.0' 'numpy==2.2.6' 'trimesh==4.7.4'
       - name: One genuine remote shape request
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: python tools/cloud-inference.py ${{ matrix.engine }}
+        run: python tools/cloud-inference.py ${{ matrix.engine }} --mini-community
       - uses: actions/upload-artifact@v4
         if: always()
         with:

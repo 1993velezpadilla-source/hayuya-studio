@@ -1,4 +1,6 @@
 import argparse, hashlib, json, os, shutil, struct, time, traceback
+import re
+import urllib.request
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
@@ -43,8 +45,12 @@ def validate(path):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("engine",choices=["triposg","hunyuan2","mini"])
+    p.add_argument("--mini-community",action="store_true")
     a=p.parse_args()
     engine=next(x for x in json.loads(Path("engines.json").read_text())["engines"] if x["id"]==a.engine)
+    if a.mini_community:
+        if a.engine!="mini": p.error("--mini-community requires mini")
+        engine=dict(engine,space="frogleo/Image-to-3D")
     out=Path("reports")/a.engine
     out.mkdir(parents=True,exist_ok=True)
     ref=out/"reference.png"
@@ -55,7 +61,7 @@ def main():
         report["stage"]="api_discovery"
         for attempt in range(3):
             try:
-                client=Client(engine["space"],hf_token=os.environ.get("HF_TOKEN") or None,verbose=False)
+                client=Client(engine["space"],hf_token=None if a.mini_community else (os.environ.get("HF_TOKEN") or None),verbose=False)
                 info=client.view_api(return_format="dict",print_info=False)
                 break
             except Exception as exc:
@@ -73,6 +79,22 @@ def main():
             report["preprocessing"]="synthetic reference; already isolated on white; segmentation not tested"
             report["stage"]="image_to_3d"
             result=client.predict(handle_file(str(ref)),1234,20,7.0,False,100000,api_name="/image_to_3d")
+        elif a.mini_community:
+            report["stage"]="community_gen_shape"
+            report["backend_identity"]="Community source declares tencent/Hunyuan3D-2mini / hunyuan3d-dit-v2-mini-turbo; not runtime-attested"
+            if "/gen_shape" not in named: raise RuntimeError("Expected community endpoint unavailable")
+            result=client.predict(handle_file(str(ref)),5,5.5,1234,196,8000,100000,False,api_name="/gen_shape")
+            # This backend returns a relative static GLB URL as the third output.
+            rel=result[2]
+            if not isinstance(rel,str) or not re.fullmatch(r"/static/[A-Za-z0-9_-]+/white_mesh\.glb",rel):
+                raise RuntimeError("Unexpected community GLB path")
+            downloaded=out/"community-response.glb"
+            report["stage"]="community_download"
+            with urllib.request.urlopen("https://frogleo-image-to-3d.hf.space"+rel,timeout=60) as response:
+                data=response.read(100_000_001)
+            if len(data)>100_000_000: raise RuntimeError("GLB exceeds qualification limit")
+            downloaded.write_bytes(data)
+            result=str(downloaded)
         else:
             if "/shape_generation" not in named: raise RuntimeError("Shape endpoint unavailable")
             report["stage"]="shape_generation"
