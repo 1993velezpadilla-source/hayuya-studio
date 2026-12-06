@@ -1,0 +1,81 @@
+name: Zombies Weapon Lab - Authorized Asset Baseline
+on:
+  push:
+    branches: ['research/zombies-weapon-lab-20261206']
+    paths: ['.github/workflows/zombies-weapon-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Acquire publisher-released CC0 FPS assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/KenneyNL/Starter-Kit-FPS.git "$RUNNER_TEMP/fps-source"
+          git -C "$RUNNER_TEMP/fps-source" rev-parse HEAD
+          python -m pip install --disable-pip-version-check numpy==2.3.5 soundfile==0.13.1
+      - name: Inspect digital assets without executing the game
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/weapon-report"
+          python - <<'PY'
+          import os, json, struct, hashlib, subprocess
+          from pathlib import Path
+          import numpy as np
+          import soundfile as sf
+          root = Path(os.environ["RUNNER_TEMP"]) / "fps-source"
+          out = Path(os.environ["RUNNER_TEMP"]) / "weapon-report"
+          report = {"source": "https://github.com/KenneyNL/Starter-Kit-FPS", "revision": subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip(), "asset_license": "CC0 (publisher README); source code MIT", "models": [], "audio": [], "errors": []}
+          for p in sorted(root.rglob("*")):
+              if not p.is_file() or ".git" in p.relative_to(root).parts: continue
+              ext = p.suffix.lower()
+              if ext not in {".glb",".gltf",".wav",".ogg",".flac",".mp3"}: continue
+              rel = str(p.relative_to(root))
+              try:
+                  sha = hashlib.sha256(p.read_bytes()).hexdigest()
+                  if ext in {".glb",".gltf"}:
+                      if ext == ".glb":
+                          b = p.read_bytes()
+                          magic, version, length, chunk_len, chunk_type = struct.unpack_from("<4sIIII", b)
+                          if magic != b"glTF" or version != 2 or length != len(b) or chunk_type != 0x4e4f534a: raise ValueError("invalid GLB")
+                          doc = json.loads(b[20:20+chunk_len])
+                      else: doc = json.loads(p.read_text(encoding="utf-8"))
+                      acc = doc.get("accessors",[])
+                      primitives = [q for m in doc.get("meshes",[]) for q in m.get("primitives",[])]
+                      counts = [acc[q["attributes"]["POSITION"]]["count"] for q in primitives if "POSITION" in q.get("attributes",{})]
+                      clips = [{"name": a.get("name",""), "channels": len(a.get("channels",[]))} for a in doc.get("animations",[])]
+                      report["models"].append({"file":rel,"sha256":sha,"mesh_count":len(doc.get("meshes",[])), "primitive_count":len(primitives),"position_accessor_entries":sum(counts),"skin_count":len(doc.get("skins",[])), "animation_clips":clips,"materials": [{"name":m.get("name",""),"pbr":m.get("pbrMetallicRoughness",{})} for m in doc.get("materials",[])]})
+                  else:
+                      x,sr=sf.read(p,always_2d=True,dtype="float64")
+                      if not len(x): raise ValueError("empty audio")
+                      peak=float(np.max(np.abs(x)))
+                      rms=float(np.sqrt(np.mean(x*x)))
+                      n=min(len(x),131072)
+                      power=np.sum(np.abs(np.fft.rfft(x[:n]*np.hanning(n)[:,None],axis=0))**2,axis=1)
+                      freq=np.fft.rfftfreq(n,1/sr)
+                      centroid=float(np.dot(power,freq)/max(float(power.sum()),1e-30))
+                      report["audio"].append({"file":rel,"sha256":sha,"sample_rate":sr,"channels":x.shape[1],"duration_s":len(x)/sr,"peak_dbfs":20*np.log10(max(peak,1e-15)),"rms_dbfs":20*np.log10(max(rms,1e-15)),"spectral_centroid_hz_first_window":centroid})
+              except Exception as exc:
+                  report["errors"].append({"file":rel,"error":str(exc)})
+          (out/"baseline.json").write_text(json.dumps(report,indent=2,allow_nan=False))
+          print(json.dumps({"revision":report["revision"],"models":len(report["models"]),"audio":len(report["audio"]),"errors":len(report["errors"])},indent=2))
+          if not report["models"] or not report["audio"] or report["errors"]:
+              raise SystemExit("Baseline incomplete; inspect report")
+          PY
+      - name: Retain numerical report only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: authorized-asset-baseline
+          path: ${{ runner.temp }}/weapon-report/baseline.json
+          retention-days: 1
+          if-no-files-found: warn
+      - name: Remove temporary source files
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/fps-source" "$RUNNER_TEMP/weapon-report"
