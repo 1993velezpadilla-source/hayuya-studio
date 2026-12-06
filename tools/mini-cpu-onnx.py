@@ -150,16 +150,17 @@ def main():
             if not lo<0<hi: raise ValueError("No zero crossing at "+str(resolution))
             query_seconds=time.monotonic()-t
             t=time.monotonic()
-            verts,faces,_,_=marching_cubes(logits.reshape((resolution,)*3),level=0,spacing=(2.02/(resolution-1),)*3,gradient_direction="descent",allow_degenerate=False)
+            verts,faces,_,_=marching_cubes(logits.reshape((resolution,)*3),level=0,spacing=(2.02/(resolution-1),)*3,gradient_direction="ascent",allow_degenerate=False)
             mesh=trimesh.Trimesh(vertices=verts-1.01,faces=faces,process=False)
             if len(mesh.faces)<1 or len(mesh.vertices)<3: raise ValueError("Empty mesh")
             finite(mesh.vertices,"vertices")
             if mesh.faces.min()<0 or mesh.faces.max()>=len(mesh.vertices): raise ValueError("Invalid triangle indices")
+            if mesh.is_watertight and mesh.is_winding_consistent and mesh.volume<=0: raise ValueError("Nonpositive signed volume in closed mesh")
             target=out/("generated-"+str(resolution)+".glb")
             mesh.export(target)
             reread=trimesh.load(target,force="scene",process=False)
             if not any(isinstance(g,trimesh.Trimesh) and len(g.faces)>0 for g in reread.geometry.values()): raise ValueError("Invalid exported GLB")
-            record={"resolution":resolution,"queried_points":count,"occupancy_range":[lo,hi],"vertices":len(mesh.vertices),"faces":len(mesh.faces),"watertight":bool(mesh.is_watertight),"bounds":mesh.bounds.tolist(),"glb_bytes":target.stat().st_size,"glb_sha256":digest(target),"query_seconds":round(query_seconds,3),"mesh_seconds":round(time.monotonic()-t,3)}
+            record={"resolution":resolution,"queried_points":count,"occupancy_range":[lo,hi],"vertices":len(mesh.vertices),"faces":len(mesh.faces),"watertight":bool(mesh.is_watertight),"winding_consistent":bool(mesh.is_winding_consistent),"signed_volume":float(mesh.volume),"bounds":mesh.bounds.tolist(),"glb_bytes":target.stat().st_size,"glb_sha256":digest(target),"query_seconds":round(query_seconds,3),"mesh_seconds":round(time.monotonic()-t,3)}
             report["meshes"].append(record)
             print(json.dumps(record),flush=True)
             save(stage+"_complete")
