@@ -1,0 +1,33 @@
+name: HAYUYA Ponoko Polished GLB
+on:
+  push:
+    branches: [research/hayuya-native-dual-v3]
+    paths: ['tools/ponoko-polish.py','.github/workflows/ponoko-polish.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  polish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ponoko-Outward-Face-Repair
+          run-id: 47686735110
+          github-token: ${{ github.token }}
+          path: input/ponoko
+      - run: pip install numpy==2.3.5 scipy==1.17.0 trimesh==4.11.1
+      - run: python tools/ponoko-polish.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ponoko-128-Polished-GLB
+          path: reports/ponoko-polished/
+          if-no-files-found: error
+          retention-days: 14
