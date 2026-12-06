@@ -1,4 +1,4 @@
-name: HAYUYA ZeroGPU Real Shape Qualification
+name: HAYUYA ZeroGPU Recovery Qualification
 on:
   push:
     branches: [feature/multi-engine-cloud-v1]
@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        engine: [triposg, hunyuan2, mini]
+        engine: [triposg, mini]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:

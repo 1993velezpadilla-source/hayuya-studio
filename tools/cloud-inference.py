@@ -52,27 +52,39 @@ def main():
     report={"engine":a.engine,"space":engine["space"],"status":"FAIL","scope":"remote shape generation only","seed":1234,"reference_sha256":hashlib.sha256(ref.read_bytes()).hexdigest()}
     start=time.monotonic()
     try:
-        client=Client(engine["space"],hf_token=os.environ.get("HF_TOKEN") or None,verbose=False)
-        info=client.view_api(return_format="dict",print_info=False)
+        report["stage"]="api_discovery"
+        for attempt in range(3):
+            try:
+                client=Client(engine["space"],hf_token=os.environ.get("HF_TOKEN") or None,verbose=False)
+                info=client.view_api(return_format="dict",print_info=False)
+                break
+            except Exception as exc:
+                if attempt==2 or not any(s in str(exc).lower() for s in ("internal server error","503","502","timeout","504")): raise
+                time.sleep(5*(attempt+1))
         named=info["named_endpoints"]
         report["available_endpoints"]=list(named)
         if a.engine=="triposg":
             for name in ("/start_session","/run_segmentation","/image_to_3d"):
                 if name not in named: raise RuntimeError("Required endpoint unavailable: "+name)
+            report["stage"]="start_session"
             client.predict(api_name="/start_session")
-            seg=client.predict(handle_file(str(ref)),api_name="/run_segmentation")
-            seg_path=next(local_paths(seg),None)
-            if seg_path is None: raise RuntimeError("Segmentation returned no downloaded image")
-            result=client.predict(handle_file(str(seg_path)),1234,20,7.0,False,100000,api_name="/image_to_3d")
+            # The synthetic reference is already isolated on pure white, matching
+            # the expected segmented RGB input. Test geometry separately from RMBG.
+            report["preprocessing"]="synthetic reference; already isolated on white; segmentation not tested"
+            report["stage"]="image_to_3d"
+            result=client.predict(handle_file(str(ref)),1234,20,7.0,False,100000,api_name="/image_to_3d")
         else:
             if "/shape_generation" not in named: raise RuntimeError("Shape endpoint unavailable")
+            report["stage"]="shape_generation"
             result=client.predict("",handle_file(str(ref)),None,None,None,None,5 if a.engine=="mini" else 30,7.5,1234,196,False,200000,False,api_name="/shape_generation")
+        report["stage"]="download_and_validate"
         glb=next((f for f in local_paths(result) if f.suffix.lower()==".glb"),None)
         if glb is None: raise RuntimeError("Provider returned no downloaded GLB")
         target=out/"generated.glb"
         shutil.copyfile(glb,target)
         report.update(validate(target))
         report["status"]="PASS"
+        report["stage"]="complete"
     except Exception as e:
         # Avoid leaking tokens or signed provider URLs in public-facing reports.
         msg=str(e)
