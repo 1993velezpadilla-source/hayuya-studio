@@ -1,0 +1,51 @@
+name: HAYUYA Mini CPU Independent Qualification
+on:
+  push:
+    branches: [feature/hayuya-mini-cpu-v2]
+    paths:
+      - tools/mini-cpu-onnx.py
+      - .github/workflows/mini-cpu.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hayuya-mini-cpu-qualification
+  cancel-in-progress: false
+jobs:
+  cpu-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Host resources
+        run: |
+          lscpu
+          free -h
+          df -h
+      - name: Install CPU inference dependencies
+        run: |
+          pip install 'onnxruntime>=1.23,<2' 'numpy==2.2.6' 'pillow==11.3.0' 'huggingface_hub>=0.34,<2' 'scikit-image==0.25.2' 'trimesh==4.7.4'
+          pip freeze
+          python -m py_compile tools/mini-cpu-onnx.py
+      - name: Complete real image-to-GLB CPU proof
+        run: |
+          mkdir -p reports/mini-cpu
+          set -o pipefail
+          timeout 80m python -u tools/mini-cpu-onnx.py --resolution 48 --threads 2 2>&1 | tee reports/mini-cpu/runtime.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HAYUYA-Mini-CPU-Qualification
+          path: reports/mini-cpu/
+          if-no-files-found: warn
