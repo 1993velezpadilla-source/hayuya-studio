@@ -47,7 +47,16 @@ jobs:
           tar -xf bundle/Hayuya-VirtualCompute-Linux-x64.tar
           # V0.1 included a transient pyc in its manifest but excluded it from tar.
           # Outer archive hash has already passed. Remove only that known missing entry.
-          (cd portable && sed -i '\\|  ./__pycache__/engine.cpython-311.pyc$|d' SHA256SUMS && sha256sum -c SHA256SUMS)
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("portable/SHA256SUMS")
+          lines=p.read_text().splitlines(keepends=True)
+          target="./__pycache__/engine.cpython-311.pyc"
+          kept=[line for line in lines if line.rstrip("\n").split(maxsplit=1)[-1]!=target]
+          assert len(lines)-len(kept)==1
+          p.write_text("".join(kept))
+          PY
+          (cd portable && sha256sum -c SHA256SUMS)
           mkdir -p reports/mini-cpu
       - name: Offline character generation from restored archive
         env:
