@@ -1,0 +1,90 @@
+import argparse, hashlib, json, os, shutil, struct, time, traceback
+from pathlib import Path
+import numpy as np
+from PIL import Image, ImageDraw
+import trimesh
+from gradio_client import Client, handle_file
+
+def fixture(path):
+    # Original, deterministic reference; no user images sent to third parties.
+    im=Image.new("RGB",(512,512),"white")
+    d=ImageDraw.Draw(im)
+    d.polygon([(112,185),(256,110),(400,185),(256,260)],fill="#c2a0ed")
+    d.polygon([(112,185),(256,260),(256,410),(112,335)],fill="#875cb7")
+    d.polygon([(256,260),(400,185),(400,335),(256,410)],fill="#62428f")
+    im.save(path)
+
+def local_paths(value):
+    if isinstance(value,str):
+        if len(value)<4096 and "\n" not in value:
+            try:
+                p=Path(value)
+                if p.is_file(): yield p
+            except OSError: pass
+    elif isinstance(value,dict):
+        for v in value.values(): yield from local_paths(v)
+    elif isinstance(value,(list,tuple)):
+        for v in value: yield from local_paths(v)
+
+def validate(path):
+    raw=path.read_bytes()
+    if len(raw)<20: raise ValueError("Truncated GLB")
+    magic,version,length=struct.unpack("<4sII",raw[:12])
+    if magic!=b"glTF" or version!=2 or length!=len(raw):
+        raise ValueError("Invalid GLB header or length")
+    scene=trimesh.load(str(path),force="scene",process=False)
+    meshes=[m for m in scene.geometry.values() if isinstance(m,trimesh.Trimesh)]
+    vertices=sum(len(m.vertices) for m in meshes)
+    faces=sum(len(m.faces) for m in meshes)
+    if vertices<3 or faces<1 or any(not np.isfinite(m.vertices).all() or (len(m.faces) and (m.faces.min()<0 or m.faces.max()>=len(m.vertices))) for m in meshes):
+        raise ValueError("Missing or invalid mesh geometry")
+    return {"bytes":len(raw),"vertices":vertices,"faces":faces,"sha256":hashlib.sha256(raw).hexdigest()}
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("engine",choices=["triposg","hunyuan2","mini"])
+    a=p.parse_args()
+    engine=next(x for x in json.loads(Path("engines.json").read_text())["engines"] if x["id"]==a.engine)
+    out=Path("reports")/a.engine
+    out.mkdir(parents=True,exist_ok=True)
+    ref=out/"reference.png"
+    fixture(ref)
+    report={"engine":a.engine,"space":engine["space"],"status":"FAIL","scope":"remote shape generation only","seed":1234,"reference_sha256":hashlib.sha256(ref.read_bytes()).hexdigest()}
+    start=time.monotonic()
+    try:
+        client=Client(engine["space"],hf_token=os.environ.get("HF_TOKEN") or None,verbose=False)
+        info=client.view_api(return_format="dict",print_info=False)
+        named=info["named_endpoints"]
+        report["available_endpoints"]=list(named)
+        if a.engine=="triposg":
+            for name in ("/start_session","/run_segmentation","/image_to_3d"):
+                if name not in named: raise RuntimeError("Required endpoint unavailable: "+name)
+            client.predict(api_name="/start_session")
+            seg=client.predict(handle_file(str(ref)),api_name="/run_segmentation")
+            seg_path=next(local_paths(seg),None)
+            if seg_path is None: raise RuntimeError("Segmentation returned no downloaded image")
+            result=client.predict(handle_file(str(seg_path)),1234,20,7.0,False,100000,api_name="/image_to_3d")
+        else:
+            if "/shape_generation" not in named: raise RuntimeError("Shape endpoint unavailable")
+            result=client.predict("",handle_file(str(ref)),None,None,None,None,5 if a.engine=="mini" else 30,7.5,1234,196,False,200000,False,api_name="/shape_generation")
+        glb=next((f for f in local_paths(result) if f.suffix.lower()==".glb"),None)
+        if glb is None: raise RuntimeError("Provider returned no downloaded GLB")
+        target=out/"generated.glb"
+        shutil.copyfile(glb,target)
+        report.update(validate(target))
+        report["status"]="PASS"
+    except Exception as e:
+        # Avoid leaking tokens or signed provider URLs in public-facing reports.
+        msg=str(e)
+        token=os.environ.get("HF_TOKEN")
+        if token: msg=msg.replace(token,"[redacted]")
+        report["error_type"]=type(e).__name__
+        report["error"]=msg[:500]
+    finally:
+        report["elapsed_seconds"]=round(time.monotonic()-start,3)
+        (out/"result.json").write_text(json.dumps(report,indent=2)+"\n")
+        print(json.dumps(report,indent=2))
+    return 0 if report["status"]=="PASS" else 1
+
+if __name__=="__main__":
+    raise SystemExit(main())

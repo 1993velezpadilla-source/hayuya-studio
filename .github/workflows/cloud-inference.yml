@@ -1,0 +1,38 @@
+name: HAYUYA ZeroGPU Real Shape Qualification
+on:
+  push:
+    branches: [feature/multi-engine-cloud-v1]
+    paths:
+      - tools/cloud-inference.py
+      - .github/workflows/cloud-inference.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hayuya-zerogpu-qualification
+  cancel-in-progress: false
+jobs:
+  real-shape:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        engine: [triposg, hunyuan2, mini]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'gradio_client==1.13.3' 'pillow==11.3.0' 'numpy==2.2.6' 'trimesh==4.7.4'
+      - name: One genuine remote shape request
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python tools/cloud-inference.py ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloud-shape-${{ matrix.engine }}
+          path: reports/${{ matrix.engine }}/
+          if-no-files-found: warn
