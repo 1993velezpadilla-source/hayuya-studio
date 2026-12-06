@@ -9,6 +9,7 @@ import onnxruntime as ort
 from PIL import Image, ImageDraw
 from skimage.measure import marching_cubes
 import trimesh
+from scipy.ndimage import map_coordinates
 
 REPO="creador/hunyuan3d-2mini-turbo-onnx"
 WEIGHTS={
@@ -36,6 +37,39 @@ def session(path,threads):
     o.enable_cpu_mem_arena=False
     o.enable_mem_pattern=False
     return ort.InferenceSession(str(path),sess_options=o,providers=["CPUExecutionProvider"])
+def reconstruct_outward(field, extent):
+    # Establish exterior polarity from the six domain faces, never from mesh volume.
+    boundary=np.concatenate([np.take(field,i,axis=a).ravel() for a in range(3) for i in (0,-1)])
+    if np.all(boundary<0): polarity=1
+    elif np.all(boundary>0): polarity=-1
+    else: raise ValueError("Surface intersects sampling boundary; cannot certify exterior")
+    field=np.asarray(field*polarity,dtype=np.float32)
+    step=2*extent/(field.shape[0]-1)
+    verts,faces,_,_=marching_cubes(field,level=0,spacing=(step,)*3,gradient_direction="descent",allow_degenerate=False)
+    mesh=trimesh.Trimesh(vertices=verts-extent,faces=faces,process=False)
+    before=float(mesh.volume)
+    trimesh.repair.fix_winding(mesh)
+    shells=mesh.split(only_watertight=False)
+    corrected=[]
+    for shell in shells:
+        centers=(shell.triangles_center+extent)/step
+        normals=shell.face_normals
+        def sample(points):
+            return map_coordinates(field,points.T,order=1,mode="nearest")
+        delta=sample(centers-0.25*normals)-sample(centers+0.25*normals)
+        score=float(np.average(delta,weights=shell.area_faces))
+        if score<0:
+            shell.invert()
+            delta=-delta
+            score=-score
+        agreement=float(np.sum(shell.area_faces[delta>0])/shell.area)
+        if score<=0 or agreement<0.95: raise ValueError("Exterior field orientation ambiguous: "+str(agreement))
+        if not shell.is_watertight or not shell.is_winding_consistent: raise ValueError("Invalid shell topology")
+        corrected.append(shell)
+    mesh=trimesh.util.concatenate(corrected)
+    if not mesh.is_watertight or not mesh.is_winding_consistent or mesh.volume<=0: raise ValueError("Invalid reconstructed solid")
+    return mesh,before,polarity
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--resolution",type=int,default=48,choices=[32,48,64,96,128])
@@ -155,17 +189,7 @@ def main():
             if not lo<0<hi: raise ValueError("No zero crossing at "+str(resolution))
             query_seconds=time.monotonic()-t
             t=time.monotonic()
-            verts,faces,_,_=marching_cubes(logits.reshape((resolution,)*3),level=0,spacing=(2.30/(resolution-1),)*3,gradient_direction="descent",allow_degenerate=False)
-            mesh=trimesh.Trimesh(vertices=verts-1.15,faces=faces,process=False)
-            if len(mesh.faces)<1 or len(mesh.vertices)<3: raise ValueError("Empty mesh")
-            finite(mesh.vertices,"vertices")
-            if mesh.faces.min()<0 or mesh.faces.max()>=len(mesh.vertices): raise ValueError("Invalid triangle indices")
-            # Correct winding on each connected shell before exporting.
-            signed_volume_before=float(mesh.volume)
-            trimesh.repair.fix_normals(mesh,multibody=True)
-            if not mesh.is_winding_consistent: raise ValueError("Inconsistent triangle winding")
-            if not mesh.is_watertight: raise ValueError("Open mesh: expanded sampling domain insufficient")
-            if mesh.volume<=0: raise ValueError("Nonpositive signed volume")
+            mesh,signed_volume_before,field_polarity=reconstruct_outward(logits.reshape((resolution,)*3),1.15)
             target=out/("generated-"+str(resolution)+".glb")
             mesh.export(target,include_normals=True)
             reread=trimesh.load(target,force="scene",process=False)
@@ -173,11 +197,11 @@ def main():
             for g in reread.geometry.values():
                 if isinstance(g,trimesh.Trimesh):
                     if not g.is_winding_consistent or not g.is_watertight or g.volume<=0: raise ValueError("Exported winding invalid")
-            record={"signed_volume_before":signed_volume_before,"signed_volume_after":float(mesh.volume),"winding_consistent":bool(mesh.is_winding_consistent),"resolution":resolution,"queried_points":count,"occupancy_range":[lo,hi],"vertices":len(mesh.vertices),"faces":len(mesh.faces),"watertight":bool(mesh.is_watertight),"bounds":mesh.bounds.tolist(),"glb_bytes":target.stat().st_size,"glb_sha256":digest(target),"query_seconds":round(query_seconds,3),"mesh_seconds":round(time.monotonic()-t,3)}
+            record={"field_polarity":field_polarity,"signed_volume_before":signed_volume_before,"signed_volume_after":float(mesh.volume),"winding_consistent":bool(mesh.is_winding_consistent),"resolution":resolution,"queried_points":count,"occupancy_range":[lo,hi],"vertices":len(mesh.vertices),"faces":len(mesh.faces),"watertight":bool(mesh.is_watertight),"bounds":mesh.bounds.tolist(),"glb_bytes":target.stat().st_size,"glb_sha256":digest(target),"query_seconds":round(query_seconds,3),"mesh_seconds":round(time.monotonic()-t,3)}
             report["meshes"].append(record)
             print(json.dumps(record),flush=True)
             save(stage+"_complete")
-            del logits,mesh,verts,faces,reread
+            del logits,mesh,reread
             gc.collect()
         del s,k,v
         report["status"]="PASS"
