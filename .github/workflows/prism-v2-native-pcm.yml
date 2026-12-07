@@ -43,10 +43,13 @@ jobs:
           $exe=Get-ChildItem "$env:RUNNER_TEMP/rea-native" -Recurse -Filter rea-native-host.exe | Select-Object -First 1
           if (!$exe -or (Get-FileHash $exe.FullName).Hash -ine '04e7d24f913771e1f7be3b5975c552f12a80da55e4b12e0f6aca920badb9955d') { throw 'EXE hash mismatch' }
           $out="$env:RUNNER_TEMP/apex-reference-evidence"
+          $input=Join-Path $out 'input-stereo.wav'
+          python -c "import wave,struct,math,sys; w=wave.open(sys.argv[1],'wb'); w.setparams((2,2,48000,0,'NONE','not compressed')); w.writeframes(b''.join(struct.pack('<hh',v,v) for v in (int(3000*math.sin(2*math.pi*1000*i/48000)) for i in range(96000)))); w.close()" $input
+          if ($LASTEXITCODE -ne 0) { throw 'Input generation failed' }
           foreach ($sr in @(48000)) {
             foreach ($block in @(512)) {
               $wav=Join-Path $out "native-$sr-$block.wav"
-              & $exe.FullName $env:REFERENCE_VST3 effect $sr $block $wav
+              & $exe.FullName $env:REFERENCE_VST3 effect $sr $block $wav $input
               if ($LASTEXITCODE -ne 0 -or !(Test-Path $wav) -or (Get-Item $wav).Length -le 44) { throw 'Native capture failed' }
               Get-FileHash $wav
             }
