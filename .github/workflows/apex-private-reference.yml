@@ -141,6 +141,28 @@ jobs:
                   except Exception as e:
                       entry.update(status="failed",error=str(e))
                   inventory.append(entry)
+              converted=[]
+              for entry in inventory:
+                  if "decoded_candidate" not in entry:
+                      converted.append({"path":entry["path"],"status":"unsupported_format"})
+                      continue
+                  fx=pb.load_plugin(os.environ["REFERENCE_VST3"],initialization_timeout=30)
+                  vals=entry["decoded_candidate"]["values"]
+                  for k,c in calibration.items():
+                      target=vals[c["slot"]]
+                      samples=sorted(c["samples"],key=lambda x:x["stored"])
+                      nearest=min(samples,key=lambda x:abs(x["stored"]-target))
+                      raw=nearest["raw"]
+                      for a,b in zip(samples,samples[1:]):
+                          if a["stored"]<=target<=b["stored"] and b["stored"]>a["stored"]:
+                              raw=a["raw"]+(b["raw"]-a["raw"])*(target-a["stored"])/(b["stored"]-a["stored"])
+                              break
+                      fx.parameters[k].raw_value=max(0,min(1,raw))
+                  fx.process(np.zeros((2,4096),dtype=np.float32),48000,reset=False)
+                  state=bytes(fx.preset_data)
+                  errors={k:abs(struct.unpack_from("<f",state,83+4*c["slot"])[0]-vals[c["slot"]]) for k,c in calibration.items()}
+                  converted.append({"path":entry["path"],"status":"converted","parameters":{k:str(getattr(fx,k)) for k in calibration},"stored_errors":errors,"max_error":max(errors.values())})
+              (out/"converted-presets.json").write_text(json.dumps(converted,indent=2),encoding="utf-8")
               (out/"preset-inventory.json").write_text(json.dumps(inventory,indent=2),encoding="utf-8")
               status["factory_preset_inventory"]={"found":len(files),"loaded":sum(x["status"]=="loaded" for x in inventory)}
               status["preset_format_headers"]=dict(formats)
