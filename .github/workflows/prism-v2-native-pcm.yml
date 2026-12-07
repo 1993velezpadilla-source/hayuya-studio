@@ -46,6 +46,7 @@ jobs:
           $input=Join-Path $out 'input-stereo.wav'
           python -c "import wave,struct,math,sys; w=wave.open(sys.argv[1],'wb'); w.setparams((2,2,48000,0,'NONE','not compressed')); w.writeframes(b''.join(struct.pack('<hh',v,v) for v in (int(3000*math.sin(2*math.pi*1000*i/48000)) for i in range(96000)))); w.close()" $input
           if ($LASTEXITCODE -ne 0) { throw 'Input generation failed' }
+          $env:REA_PLUGIN_CLASS='FabFilter Pro-Q 4'
           foreach ($sr in @(48000)) {
             foreach ($block in @(512)) {
               $wav=Join-Path $out "native-$sr-$block.wav"
