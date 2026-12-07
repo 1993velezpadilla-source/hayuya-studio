@@ -1,0 +1,72 @@
+name: Ponoko V5.5 Fast 512 CPU
+on:
+  push:
+    branches: [research/ponoko-v5-fast]
+    paths: ['.github/workflows/ponoko-v55.yml']
+permissions:
+  contents: read
+jobs:
+  generate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        backend: [CPUExecutionProvider, OpenVINOExecutionProvider]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 330
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c87becd2b8225728dafa7b09c08f373ffe47286a
+          path: reference-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install psutil 'numpy==2.2.6' 'pillow==11.3.0' 'huggingface_hub>=0.34,<2' 'scikit-image==0.25.2' 'trimesh==4.7.4'
+      - name: Install runtime
+        run: |
+          if [ '${{ matrix.backend }}' = 'OpenVINOExecutionProvider' ]; then
+            pip install onnxruntime-openvino
+          else
+            pip install onnxruntime==1.32.0
+          fi
+      - run: python -c "import platform,psutil; print(platform.platform(),platform.processor(),psutil.cpu_count(),psutil.virtual_memory())"
+      - name: Inspect native execution providers
+        run: python -c "import onnxruntime as o; print(o.get_available_providers()); print(o.get_build_info())"
+      - run: python -m py_compile tools/ponoko-v55.py
+      - run: python -u tools/ponoko-v55.py --provider ${{ matrix.backend }} --resolution 512 --threads 4 --batch 2048 --image reference-source/cpu-jobs/1f04b6e3e07b1d001c92ebf8d52d8d0c/reference.png
+      - name: Compare certified baseline
+        run: |
+          python - <<'PY'
+          import json
+          r=json.load(open('reports/mini-cpu/result.json'))
+          m=r['meshes'][0]
+          assert r['status']=='PASS' and m['watertight'] and m['winding_consistent'] and m['signed_volume']>0
+          assert m['resolution']==512 and abs(m['queried_points']/19728343-1)<0.001
+          assert abs(m['faces']/2377458-1)<0.001
+          assert abs(m['signed_volume']/1.199014066888234-1)<0.001
+          print('Aggregate geometry metrics PASS (not surface equivalence); speedup:',1790.622/r['elapsed_seconds'])
+          print('Calibration:',r['cpu_calibration']['selected'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ponoko-V55-${{ matrix.os }}-${{ matrix.backend }}
+          path: |
+            reports/mini-cpu/generated-512.glb
+            reports/mini-cpu/result.json
+          if-no-files-found: warn
+          retention-days: 14
