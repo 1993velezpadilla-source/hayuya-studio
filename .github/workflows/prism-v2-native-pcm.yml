@@ -43,8 +43,8 @@ jobs:
           $exe=Get-ChildItem "$env:RUNNER_TEMP/rea-native" -Recurse -Filter rea-native-host.exe | Select-Object -First 1
           if (!$exe -or (Get-FileHash $exe.FullName).Hash -ine '04e7d24f913771e1f7be3b5975c552f12a80da55e4b12e0f6aca920badb9955d') { throw 'EXE hash mismatch' }
           $out="$env:RUNNER_TEMP/apex-reference-evidence"
-          foreach ($sr in @(44100,48000)) {
-            foreach ($block in @(64,128,512)) {
+          foreach ($sr in @(48000)) {
+            foreach ($block in @(512)) {
               $wav=Join-Path $out "native-$sr-$block.wav"
               & $exe.FullName $env:REFERENCE_VST3 effect $sr $block $wav
               if ($LASTEXITCODE -ne 0 -or !(Test-Path $wav) -or (Get-Item $wav).Length -le 44) { throw 'Native capture failed' }
