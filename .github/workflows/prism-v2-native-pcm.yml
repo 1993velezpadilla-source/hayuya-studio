@@ -37,13 +37,13 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $zip="$env:RUNNER_TEMP/rea-native.zip"
-          Invoke-WebRequest -Uri 'https://api.github.com/repos/1993velezpadilla-source/Drag-mini/actions/artifacts/15683631030/zip' -Headers @{Authorization="Bearer $env:GH_TOKEN"} -OutFile $zip
-          if ((Get-FileHash $zip).Hash -ine '9693405b49578aa55375f2cdd19bf742f25cce7ab7c4a5528642318daff680ee') { throw 'ZIP hash mismatch' }
+          Invoke-WebRequest -Uri 'https://api.github.com/repos/1993velezpadilla-source/Drag-mini/actions/artifacts/16093906927/zip' -Headers @{Authorization="Bearer $env:GH_TOKEN"} -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ine 'd8043a3335eba375d6a159e26e2e9487de64461062e03619bc33e77b9652781c') { throw 'ZIP hash mismatch' }
           Expand-Archive $zip "$env:RUNNER_TEMP/rea-native"
           $exe=Get-ChildItem "$env:RUNNER_TEMP/rea-native" -Recurse -Filter rea-native-host.exe | Select-Object -First 1
           $manifest=Get-ChildItem "$env:RUNNER_TEMP/rea-native" -Recurse -Filter manifest.json | Select-Object -First 1
           $m=Get-Content $manifest.FullName -Raw | ConvertFrom-Json
-          if (!$exe -or (Get-FileHash $exe.FullName).Hash -ine $m.sha256 -or $m.commit -ne '51e0230f12e2efcd07e134f7acb041c2c04bc324') { throw 'EXE identity mismatch' }
+          if (!$exe -or (Get-FileHash $exe.FullName).Hash -ine $m.sha256 -or $m.commit -ne 'f85f62687099b28d63070f2503fcfd72b6b7bef2') { throw 'EXE identity mismatch' }
           $out="$env:RUNNER_TEMP/apex-reference-evidence"
           $env:REA_PLUGIN_CLASS='Pro-Q 4'
           $failed=$false
@@ -82,6 +82,23 @@ jobs:
               }
             }
           }
+          $env:REA_ALLOW_STATIC_CONFIGURATION='1'
+          foreach ($mode in @(0,0.5,1)) {
+            $resolutions=if ($mode -eq 1) { @(0,0.25,0.5,0.75,1) } else { @(0.25) }
+            foreach ($resolution in $resolutions) {
+              foreach ($sr in @(44100,48000)) {
+                $inputWav=Join-Path $out "input-$sr.wav"
+                $tag="phase-$mode-$resolution-$sr"
+                $plan=Join-Path $out "$tag.json"
+                @{initial=@(@{index=576;value=$mode},@{index=577;value=$resolution},@{index=0;value=1},@{index=3;value=0.75})} | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 $plan
+                $env:REA_PARAMETER_PLAN=$plan
+                $wav=Join-Path $out "$tag.wav"
+                & $exe.FullName $env:REFERENCE_VST3 effect $sr 128 $wav $inputWav 2>&1 | Tee-Object (Join-Path $out "$tag.txt")
+                if ($LASTEXITCODE -ne 0 -or !(Test-Path $wav)) { $failed=$true }
+              }
+            }
+          }
+          Remove-Item Env:REA_ALLOW_STATIC_CONFIGURATION
           Remove-Item Env:REA_PARAMETER_PLAN
           if ($failed) { throw 'One or more captures failed' }
           '{"status":"native_capture_complete"}' | Set-Content (Join-Path $out 'status.json')
