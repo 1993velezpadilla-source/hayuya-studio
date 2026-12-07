@@ -27,6 +27,7 @@ jobs:
       - run: pip install 'transformers>=4.48,<5' pillow safetensors 'huggingface_hub>=0.34,<1'
       - run: python -u tools/paint-cpu-unet-v51.py
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: paint-cpu-unet-v51
           path: reports/paint-unet.json
