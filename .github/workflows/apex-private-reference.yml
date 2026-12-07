@@ -63,7 +63,7 @@ jobs:
               root=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-reference"/"presets"
               files=[p for p in root.rglob("*.ffp") if any(x.lower()=="pro-c 2" for x in p.parts)]
               inventory=[]
-              import hashlib, collections
+              import hashlib, collections, struct, math
               formats=collections.Counter()
               for p in sorted(files):
                   entry={"path":str(p.relative_to(root)),"size":p.stat().st_size}
@@ -71,6 +71,12 @@ jobs:
                   entry["sha256"]=hashlib.sha256(data).hexdigest()
                   entry["header_hex"]=data[:32].hex()
                   formats[data[:8].hex()]+=1
+                  if data[:4]==b"FC2p" and len(data)>=12:
+                      version,count=struct.unpack_from("<II",data,4)
+                      if len(data)==12+4*count and count<=256:
+                          values=struct.unpack_from("<"+"f"*count,data,12)
+                          entry["decoded_candidate"]={"version":version,"count":count,"values":[v if math.isfinite(v) else None for v in values]}
+                  entry["format_mapping_verified"]=False
                   try:
                       fx.load_preset(str(p))
                       entry["parameters"]={k:str(getattr(fx,k)) for k in fx.parameters}
