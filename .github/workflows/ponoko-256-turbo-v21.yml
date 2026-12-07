@@ -1,0 +1,56 @@
+name: Ponoko 256 Turbo V2.1 256 CPU
+on:
+  push:
+    branches: [research/ponoko-256-turbo-v21]
+    paths: ['.github/workflows/ponoko-256-turbo-v21.yml']
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c87becd2b8225728dafa7b09c08f373ffe47286a
+          path: reference-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'onnxruntime==1.32.0' 'numpy==2.2.6' 'pillow==11.3.0' 'huggingface_hub>=0.34,<2' 'scikit-image==0.25.2' 'trimesh==4.7.4'
+      - run: nproc && lscpu && free -h
+      - run: python -u tools/ponoko-256-turbo-v21.py --resolution 256 --threads 4 --image reference-source/cpu-jobs/1f04b6e3e07b1d001c92ebf8d52d8d0c/reference.png
+      - name: Compare certified baseline
+        run: |
+          python - <<'PY'
+          import json
+          r=json.load(open('reports/mini-cpu/result.json'))
+          m=r['meshes'][0]
+          assert r['status']=='PASS' and m['watertight'] and m['winding_consistent'] and m['signed_volume']>0
+          assert m['resolution']==256 and 0<m['queried_points']<256**3
+          assert r['adaptive']['coarse_resolution']==64
+          assert abs(m['faces']/589678-1)<0.001
+          assert abs(m['signed_volume']/1.1988447253932868-1)<0.001
+          print('Speedup versus Turbo V1:',577.355/r['elapsed_seconds'])
+          print('Speedup versus historical 256 baseline:',2530/r['elapsed_seconds'])
+          print('Under five minutes:',r['elapsed_seconds']<300)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ponoko-256-Turbo-V21
+          path: |
+            reports/mini-cpu/generated-256.glb
+            reports/mini-cpu/result.json
+          if-no-files-found: warn
+          retention-days: 14
