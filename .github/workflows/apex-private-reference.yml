@@ -93,6 +93,23 @@ jobs:
                           values=struct.unpack_from("<"+"f"*count,data,12)
                           entry["decoded_candidate"]={"version":version,"count":count,"values":[v if math.isfinite(v) else None for v in values]}
                   entry["format_mapping_verified"]=False
+                  if "decoded_candidate" in entry:
+                      try:
+                          fx.preset_data=baseline
+                          state=bytearray(baseline)
+                          if len(state)!=335 or state[48:52]!=b"FabF" or struct.unpack_from("<I",state,79)[0]!=46:
+                              raise ValueError("Unexpected native state layout")
+                          state[83:267]=data[12:196]
+                          fx.preset_data=bytes(state)
+                          fx.process(np.zeros((2,4096),dtype=np.float32),48000,reset=False)
+                          restored=bytes(fx.preset_data)
+                          entry["roundtrip_exact"]=restored[83:267]==data[12:196]
+                          entry["restored_parameters"]={k:{"display":str(getattr(fx,k)),"raw":float(v.raw_value)} for k,v in fx.parameters.items()}
+                          entry["format_mapping_verified"]=entry["roundtrip_exact"]
+                      except Exception as e:
+                          entry["roundtrip_error"]=str(e)
+                      finally:
+                          fx.preset_data=baseline
                   try:
                       fx.load_preset(str(p))
                       entry["parameters"]={k:str(getattr(fx,k)) for k in fx.parameters}
