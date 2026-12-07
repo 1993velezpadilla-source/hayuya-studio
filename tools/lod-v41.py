@@ -1,0 +1,27 @@
+import json
+from pathlib import Path
+import trimesh
+import numpy as np
+out=Path("reports/mini-cpu")
+scene=trimesh.load(out/"generated-128.glb",force="scene",process=False)
+mesh=scene.to_geometry()
+results=[]
+for budget in (30000,15000,7500,3000):
+    accepted=False
+    for aggression in (7,5,3,1):
+        lod=mesh.simplify_quadric_decimation(face_count=budget,aggression=aggression)
+        lod.update_faces(lod.nondegenerate_faces() & lod.unique_faces())
+        lod.remove_unreferenced_vertices()
+        trimesh.repair.fix_winding(lod)
+        trimesh.repair.fix_normals(lod)
+        rec=dict(budget=budget,aggression=aggression,faces=len(lod.faces),watertight=bool(lod.is_watertight),winding=bool(lod.is_winding_consistent),volume_change=float(lod.volume/mesh.volume-1))
+        print(json.dumps(rec),flush=True)
+        results.append(rec)
+        if 0<len(lod.faces)<=budget and lod.is_watertight and lod.is_winding_consistent and lod.volume>0 and abs(rec["volume_change"])<.02 and np.isfinite(lod.vertex_normals).all():
+            lod.visual=trimesh.visual.TextureVisuals(material=mesh.visual.material)
+            (out/f"lod-{budget}.glb").write_bytes(trimesh.exchange.gltf.export_glb(lod.scene(),include_normals=True,unitize_normals=True))
+            accepted=True
+            break
+    if not accepted: print("REJECTED",budget,flush=True)
+(out/"lod-diagnostics.json").write_text(json.dumps(results,indent=2))
+assert all((out/f"lod-{b}.glb").exists() for b in (30000,15000,7500,3000))
