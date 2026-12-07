@@ -1,14 +1,14 @@
-name: APEX Pro-Q 4 narrow resolution characterization
+name: APEX Pro-Q 4 performance reference 016
 on:
   push:
-    branches: [lab/apex-proq4-competitive-pilot]
+    branches: [lab/apex-proq4-performance-016]
     paths: ['.github/workflows/apex-private-reference.yml']
 permissions:
   contents: read
 jobs:
   load-reference:
     runs-on: windows-2022
-    timeout-minutes: 12
+    timeout-minutes: 35
     steps:
       - name: Download and verify exact owner-supplied VST3
         shell: pwsh
@@ -36,93 +36,90 @@ jobs:
           architecture: x64
       - name: REA Audio Windows host dependencies
         run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
-      - name: Instantiate VST3 using REA Audio host
+      - name: Measure hosted throughput and impulse response
         shell: pwsh
         run: |
           @'
-          import os,pathlib,json,platform
+          import os, pathlib, json, platform, time, math
+          import numpy as np
           import pedalboard as pb
           out=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-reference-evidence"
-          status={"status":"load_attempted","exact_binary_verified":True,"size_bytes":4575232,"sha256":"b2f60a936d6949b8c0dae0342ca639df726d1c765bb6e9c0d781b8bd93ee6f4c","platform":platform.platform(),"architecture":platform.machine(),"host":pb.__version__,"license_status":"not_independently_verified","audio_processing_status":"not_tested"}
+          status={"status":"running","plugin_sha256":"b2f60a936d6949b8c0dae0342ca639df726d1c765bb6e9c0d781b8bd93ee6f4c","host":pb.__version__,"platform":platform.platform(),"cpu":os.environ.get("PROCESSOR_IDENTIFIER"),"logical_cpus":os.cpu_count(),"license_status":"not_independently_verified","scope":"Reference only; Python host end-to-end streaming throughput, not real-time callback or raw reported latency. No comparison to native DSP timing.","rows":[],"errors":[]}
           def save():
-              (out/"status.json").write_text(json.dumps(status,indent=2),encoding="utf-8")
+              (out/"status.json").write_text(json.dumps(status,indent=2,allow_nan=False),encoding="utf-8")
           save()
-          try:
-              fx=pb.load_plugin(os.environ["REFERENCE_VST3"], initialization_timeout=30)
-              assert fx.is_effect and not fx.is_instrument
-              status.update(status="loaded",plugin=fx.name,is_effect=bool(fx.is_effect),is_instrument=bool(fx.is_instrument),parameter_count=len(fx.parameters),parameter_names=list(fx.parameters),license_status="not_independently_verified")
-              save()
-              print("REFERENCE_LOADED",fx.name,flush=True)
-              import numpy as np
-              status["audio_processing_status"]="attempted"
-              status["measurements"]=[]
-              status["probe_scope"]="ordinary plugin processing; no license changes; activation not independently verified"
-              save()
-              def value(name):
-                  return str(getattr(fx,name))
-              def set_param(name,v):
-                  p=fx.parameters[name]
-                  opts=list(p.valid_values or [])
-                  status.setdefault("parameter_schema",{})[name]={"options":[str(x) for x in opts],"before":value(name)}
-                  save()
-                  if isinstance(v,bool):
-                      aliases=({"used","enabled","on","true","yes","active"} if v else {"unused","disabled","off","false","no","inactive","not bypassed","manual","not enabled"})
-                      candidates=[x for x in opts if str(x).strip().lower() in aliases or str(x).strip().lower().split()[-1:] in [[a] for a in aliases]]
-                      if len(candidates)==1:
-                          v=candidates[0]
-                  setattr(fx,name,v)
-                  actual=value(name)
-                  status["parameter_schema"][name]["after"]=actual
-                  save()
-                  return actual
-              def measure(x,y,sr,f):
-                  a=np.asarray(y)
-                  if a.shape != x.shape or not np.isfinite(a).all():
-                      raise RuntimeError("Invalid output shape or nonfinite samples")
-                  n=sr
-                  t=np.arange(n,dtype=np.float64)/sr
-                  ref=np.exp(-2j*np.pi*f*t)
-                  return float(20*np.log10(max(abs(np.dot(a[0,-n:],ref)),1e-20)/max(abs(np.dot(x[0,-n:],ref)),1e-20)))
-              status["parameter_settings"]={}
-              for name,v in [("band_1_used",True),("band_1_enabled",True),("band_1_frequency",1000.0),("band_1_q",1.0),("band_1_shape","Bell"),("band_1_dynamics_enabled",False),("band_1_spectral_enabled",False),("bypass","Not Bypassed"),("auto_gain",False)]:
-                  status["parameter_settings"][name]=set_param(name,v)
-              status["band_shape"]=value("band_1_shape")
-              save()
-              status["scope"]="Low-frequency and narrow-band resolution characterization; compensated impulse, not raw PDC"
-              sr=48000
-              n=sr*8
-              impulse=np.zeros((2,n),np.float32)
-              impulse[:,sr*3]=.1
-              bins=np.fft.rfftfreq(n,1/sr)
-              status["measurements"]=[]
-              for resolution in ("Low","Medium","High","Very High","Maximum"):
-                  for fc,q in ((20,1),(40,1),(80,1),(20,10),(40,10),(80,10),(1000,10)):
-                      fx=pb.load_plugin(os.environ["REFERENCE_VST3"],initialization_timeout=30)
-                      for name,v in [("band_1_used",True),("band_1_enabled",True),("band_1_frequency",float(fc)),("band_1_q",float(q)),("band_1_shape","Bell"),("band_1_gain",6.0),("band_1_dynamics_enabled",False),("band_1_spectral_enabled",False),("bypass","Not Bypassed"),("auto_gain",False),("processing_mode","Linear Phase"),("processing_resolution",resolution)]:
-                          set_param(name,v)
-                      if value("processing_resolution")!=resolution or value("processing_mode")!="Linear Phase": raise RuntimeError("Mode readback mismatch")
-                      h=np.asarray(fx(impulse,sr,buffer_size=128,reset=True))[0].astype(np.float64)
-                      if h.size!=n or not np.isfinite(h).all(): raise RuntimeError("Invalid impulse")
-                      spec=np.abs(np.fft.rfft(h))/.1
-                      db=20*np.log10(np.maximum(spec,1e-20))
-                      peak=int(np.argmax(abs(h)))
-                      tail=h.copy()
-                      tail[peak]=0
-                      threshold=np.flatnonzero(abs(tail)>1e-6)
-                      points=[{"hz":float(f),"db":float(np.interp(f,bins,db))} for f in np.geomspace(fc/4,fc*4,129)]
-                      m={"resolution":resolution,"frequency":fc,"q":q,"actual_frequency":value("band_1_frequency"),"actual_q":value("band_1_q"),"center_gain_db":float(np.interp(fc,bins,db)),"peak_offset":peak-sr*3,"support_samples":int(threshold[-1]-threshold[0]+1) if len(threshold) else 0,"points":points}
-                      status["measurements"].append(m)
-                      print("PROQ4_NARROW_RESOLUTION",json.dumps({k:v for k,v in m.items() if k!="points"}),flush=True)
+          def parameter(fx,name,val):
+              p=fx.parameters[name]
+              opts=list(p.valid_values or [])
+              if isinstance(val,bool):
+                  aliases={"used","enabled","on","true","yes","active"} if val else {"unused","disabled","off","false","no","inactive","not bypassed"}
+                  matches=[x for x in opts if str(x).strip().lower() in aliases or str(x).strip().lower().split()[-1] in aliases]
+                  if len(matches)==1: val=matches[0]
+              setattr(fx,name,val)
+              actual=str(getattr(fx,name))
+              if isinstance(val,(int,float)) and not isinstance(val,bool):
+                  if abs(float(actual.split()[0])-float(val))>max(.025,abs(float(val))*.005): raise RuntimeError(f"{name}: {val} != {actual}")
+              elif str(actual).lower()!=str(val).lower():
+                  raise RuntimeError(f"{name}: {val} != {actual}")
+              return actual
+          def configure(count,mode):
+              fx=pb.load_plugin(os.environ["REFERENCE_VST3"],initialization_timeout=30)
+              if not fx.is_effect or fx.is_instrument: raise RuntimeError("Not an effect")
+              values={}
+              def setp(n,v): values[n]=parameter(fx,n,v)
+              for n,v in [("bypass","Not Bypassed"),("auto_gain",False),("processing_mode",mode),("analyzer_show_pre_processing",False),("analyzer_show_post_processing",False),("analyzer_show_external_spectrum",False)]:
+                  setp(n,v)
+              if mode=="Linear Phase": setp("processing_resolution","Medium")
+              for i in range(1,25):
+                  pre=f"band_{i}_"
+                  setp(pre+"used",i<=count)
+                  if i<=count:
+                      for suffix,v in [("enabled",True),("frequency",float(100*100**((i-1)/max(1,count-1)))),("q",1.0),("shape","Bell"),("gain",3.0 if i%2 else -3.0),("dynamics_enabled",False),("spectral_enabled",False)]:
+                          setp(pre+suffix,v)
+              return fx,values
+          sr=48000
+          rng=np.random.default_rng(1605)
+          signal=np.ascontiguousarray(rng.normal(0,.03,(2,262144)),dtype=np.float32)
+          def check(y):
+              a=np.asarray(y)
+              if a.ndim!=2 or a.shape[0]!=2 or not np.isfinite(a).all() or a.shape[1]<1 or float(np.max(np.abs(a)))<1e-9:
+                  raise RuntimeError("Invalid or silent rendered audio")
+              return a
+          for mode in ("Zero Latency","Linear Phase"):
+              for bands in (1,8,16,24):
+                  for block in (64,128,512):
+                      label={"mode":mode,"bands":bands,"block":block,"sample_rate":sr}
+                      try:
+                          fx,settings=configure(bands,mode)
+                          check(fx(signal,sr,buffer_size=block,reset=True))
+                          check(fx(signal,sr,buffer_size=block,reset=False))
+                          samples=[]
+                          for trial in range(5):
+                              start=time.perf_counter_ns()
+                              y=fx(signal,sr,buffer_size=block,reset=False)
+                              elapsed=time.perf_counter_ns()-start
+                              a=check(y)
+                              samples.append({"elapsed_ns":elapsed,"input_samples":signal.shape[1],"output_samples":a.shape[1],"amortized_us_per_input_block":elapsed/1000/(signal.shape[1]/block),"peak":float(np.max(np.abs(a)))})
+                          impulse=np.zeros((2,262144),np.float32)
+                          impulse[:,65536]=.1
+                          h=check(fx(impulse,sr,buffer_size=block,reset=True))
+                          hf=h[0].astype(np.float64)
+                          freq=np.fft.rfftfreq(len(hf),1/sr)
+                          db=20*np.log10(np.maximum(np.abs(np.fft.rfft(hf))/.1,1e-15))
+                          points=[{"hz":float(f),"db":float(np.interp(f,freq,db))} for f in np.geomspace(20,20000,257)]
+                          row={**label,"settings":settings,"trials":samples,"median_amortized_us":float(np.median([x["amortized_us_per_input_block"] for x in samples])),"impulse_peak_offset_compensated":int(np.argmax(np.abs(hf)))-65536,"response":points}
+                          status["rows"].append(row)
+                          print("PROQ4_REFERENCE",json.dumps({**label,"median_amortized_us":row["median_amortized_us"]}),flush=True)
+                          del fx
+                      except Exception as exc:
+                          status["errors"].append({**label,"type":type(exc).__name__,"error":str(exc)})
+                          print("PROQ4_REFERENCE_ERROR",label,str(exc),flush=True)
                       save()
-              status["audio_processing_status"]="narrow_resolution_characterized"
-              save()
-          except Exception as e:
-              status.update(error_type=type(e).__name__,error=str(e))
-              if status["audio_processing_status"]=="attempted": status["audio_processing_status"]="not_verified_error"
-              save()
-              raise
-          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/apex-reference-load.py"
-          python "$env:RUNNER_TEMP/apex-reference-load.py"
+          status["status"]="complete" if len(status["rows"])==24 and not status["errors"] else "partial_or_failed"
+          save()
+          if status["status"]!="complete": raise SystemExit(1)
+          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/apex-performance-reference.py"
+          python "$env:RUNNER_TEMP/apex-performance-reference.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Cleanup reference
         if: always()
@@ -135,6 +132,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: proq4-narrow-resolution-evidence
+          name: proq4-performance-016-evidence
           path: ${{ runner.temp }}/apex-reference-evidence
           if-no-files-found: warn
