@@ -1,0 +1,62 @@
+name: Prism V2 REA Native PCM
+on:
+  push:
+    branches: [lab/apex-prism-eq-reference-20261204]
+    paths: ['.github/workflows/prism-v2-native-pcm.yml']
+permissions:
+  contents: read
+jobs:
+  load-reference:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Download and verify exact owner-supplied VST3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'apex-reference'
+          $out=Join-Path $env:RUNNER_TEMP 'apex-reference-evidence'
+          New-Item -ItemType Directory -Force $dir,$out | Out-Null
+          '{"status":"download_pending"}' | Set-Content (Join-Path $out 'status.json')
+          $page=Invoke-WebRequest -Uri 'https://www.mediafire.com/file/ru3p1v5pj2wngxe/FabFilter_Pro-Q_4.vst3/file' -UseBasicParsing
+          $button=$page.Links | Where-Object { $_.id -eq 'downloadButton' } | Select-Object -First 1
+          if (!$button -or !$button.href) { throw 'Download button unavailable' }
+          $uri=[uri]$button.href
+          if ($uri.Scheme -cne 'https' -or !$uri.Host.EndsWith('.mediafire.com',[StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected download host' }
+          $file=Join-Path $dir 'FabFilter Pro-Q 4.vst3'
+          Invoke-WebRequest -Uri $uri -OutFile $file -UseBasicParsing
+          if ((Get-Item -LiteralPath $file).Length -ne 4575232) { throw 'Size mismatch' }
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine 'b2f60a936d6949b8c0dae0342ca639df726d1c765bb6e9c0d781b8bd93ee6f4c') { throw 'SHA256 mismatch' }
+          "REFERENCE_VST3=$file" >> $env:GITHUB_ENV
+          '{"status":"exact_binary_verified"}' | Set-Content (Join-Path $out 'status.json')
+          Write-Host 'EXACT_BINARY_VERIFIED'
+      - name: Restore original REA native host and capture PCM
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.REA_ARTIFACT_TOKEN || github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip="$env:RUNNER_TEMP/rea-native.zip"
+          Invoke-WebRequest -Uri 'https://api.github.com/repos/1993velezpadilla-source/Drag-mini/actions/artifacts/15655319631/zip' -Headers @{Authorization="Bearer $env:GH_TOKEN"} -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ine '97653b5877f7407ac732dc3c29ae411ea5bd77b4e4062200a2c37fa564976a60') { throw 'ZIP hash mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP/rea-native"
+          $exe=Get-ChildItem "$env:RUNNER_TEMP/rea-native" -Recurse -Filter rea-native-host.exe | Select-Object -First 1
+          if (!$exe -or (Get-FileHash $exe.FullName).Hash -ine '04e7d24f913771e1f7be3b5975c552f12a80da55e4b12e0f6aca920badb9955d') { throw 'EXE hash mismatch' }
+          $out="$env:RUNNER_TEMP/apex-reference-evidence"
+          foreach ($sr in @(44100,48000)) {
+            foreach ($block in @(64,128,512)) {
+              $wav=Join-Path $out "native-$sr-$block.wav"
+              & $exe.FullName $env:REFERENCE_VST3 effect $sr $block $wav
+              if ($LASTEXITCODE -ne 0 -or !(Test-Path $wav) -or (Get-Item $wav).Length -le 44) { throw 'Native capture failed' }
+              Get-FileHash $wav
+            }
+          }
+      - name: Remove reference binary
+        if: always()
+        shell: pwsh
+        run: Remove-Item "$env:RUNNER_TEMP/apex-reference" -Recurse -Force -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prism-v2-native-pcm
+          path: ${{ runner.temp }}/apex-reference-evidence
