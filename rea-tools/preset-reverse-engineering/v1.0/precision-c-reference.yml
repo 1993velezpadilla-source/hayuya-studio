@@ -1,0 +1,190 @@
+name: APEX private REA preset inventory
+on:
+  push:
+    branches: [lab/apex-precision-c-preset-inventory-20261207]
+    paths: ['.github/workflows/apex-private-reference.yml']
+permissions:
+  contents: read
+jobs:
+  load-reference:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Download and verify exact owner-supplied VST3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'apex-reference'
+          $out=Join-Path $env:RUNNER_TEMP 'apex-reference-evidence'
+          New-Item -ItemType Directory -Force $dir,$out | Out-Null
+          '{"status":"download_pending"}' | Set-Content (Join-Path $out 'status.json')
+          $page=Invoke-WebRequest -Uri 'https://www.mediafire.com/file/7wv8hyztvgiehhn/FabFilter+Pro-C+2.vst3/file' -UseBasicParsing
+          $button=$page.Links | Where-Object { $_.id -eq 'downloadButton' } | Select-Object -First 1
+          if (!$button -or !$button.href) { throw 'Download button unavailable' }
+          $uri=[uri]$button.href
+          if ($uri.Scheme -cne 'https' -or !$uri.Host.EndsWith('.mediafire.com',[StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected download host' }
+          $file=Join-Path $dir 'FabFilter Pro-C 2.vst3'
+          Invoke-WebRequest -Uri $uri -OutFile $file -UseBasicParsing
+          if ((Get-Item -LiteralPath $file).Length -ne 2798592) { throw 'Size mismatch' }
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine '9c7ff396b7b503e9ac43b9031d3c73169597c426b79106674349f363455aa3d2') { throw 'SHA256 mismatch' }
+          "REFERENCE_VST3=$file" >> $env:GITHUB_ENV
+          '{"status":"exact_binary_verified"}' | Set-Content (Join-Path $out 'status.json')
+          Write-Host 'EXACT_BINARY_VERIFIED'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: REA Audio Windows host dependencies
+        run: python -m pip install pedalboard==0.9.23 numpy==2.3.5 soundfile==0.13.1
+      - name: Download official factory preset archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip=Join-Path $env:RUNNER_TEMP 'apex-reference/factorypresets.zip'
+          Invoke-WebRequest -Uri 'https://www.fabfilter.com/downloads/support/factorypresets.zip' -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'apex-reference/presets')
+      - name: Instantiate VST3 using REA Audio host
+        shell: pwsh
+        run: |
+          @'
+          import os,pathlib,json,platform
+          import pedalboard as pb
+          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-reference-evidence"
+          status={"status":"load_attempted","platform":platform.platform(),"host":pb.__version__}
+          def save():
+              (out/"status.json").write_text(json.dumps(status,indent=2),encoding="utf-8")
+          save()
+          try:
+              fx=pb.load_plugin(os.environ["REFERENCE_VST3"], initialization_timeout=30)
+              assert fx.is_effect and not fx.is_instrument
+              status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters),license_status="not_independently_verified")
+              status["parameters"]={k:{"value":str(getattr(fx,k)), "raw_value":str(getattr(v,"raw_value",None)), "valid_values":str(getattr(v,"valid_values",None))} for k,v in fx.parameters.items()}
+              status["preset_api_members"]=[k for k in dir(fx) if "preset" in k.lower() or "program" in k.lower()]
+              import numpy as np
+              probes={}
+              baseline=bytes(fx.preset_data)
+              for k,v in fx.parameters.items():
+                  try:
+                      fx.preset_data=baseline
+                      before=bytes(fx.preset_data)
+                      old=float(v.raw_value)
+                      v.raw_value=0.83 if old<0.5 else 0.17
+                      fx.process(np.zeros((2,4096),dtype=np.float32),48000,reset=False)
+                      after=bytes(fx.preset_data)
+                      probes[k]={"before_size":len(before),"after_size":len(after),"before_header":before[:64].hex(),"after_header":after[:64].hex(),"changed_offsets":[i for i,(a,b) in enumerate(zip(before,after)) if a!=b],"before_hex":before.hex(),"after_hex":after.hex(),"raw_before":old,"raw_after":float(v.raw_value)}
+                  except Exception as e:
+                      probes[k]={"error":str(e)}
+              fx.preset_data=baseline
+              (out/"parameter-probes.json").write_text(json.dumps(probes,indent=2),encoding="utf-8")
+              calibration={}
+              import struct, math
+              for k,probe in probes.items():
+                  offsets=probe.get("changed_offsets",[])
+                  slots={ (i-83)//4 for i in offsets if 83<=i<267 }
+                  if len(slots)!=1: continue
+                  slot=next(iter(slots))
+                  samples=[]
+                  try:
+                      fx.preset_data=baseline
+                      for j in range(129):
+                          fx.parameters[k].raw_value=j/128
+                          fx.process(np.zeros((2,512),dtype=np.float32),48000,reset=False)
+                          state=bytes(fx.preset_data)
+                          value=struct.unpack_from("<f",state,83+4*slot)[0]
+                          if math.isfinite(value):
+                              samples.append({"stored":value,"raw":float(fx.parameters[k].raw_value),"display":str(getattr(fx,k))})
+                      calibration[k]={"slot":slot,"samples":samples}
+                  except Exception as e:
+                      calibration[k]={"slot":slot,"error":str(e),"samples":samples}
+              fx.preset_data=baseline
+              (out/"parameter-calibration.json").write_text(json.dumps(calibration,indent=2),encoding="utf-8")
+              root=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-reference"/"presets"
+              files=[p for p in root.rglob("*.ffp") if any(x.lower()=="pro-c 2" for x in p.parts)]
+              inventory=[]
+              import hashlib, collections, struct, math
+              formats=collections.Counter()
+              for p in sorted(files):
+                  entry={"path":str(p.relative_to(root)),"size":p.stat().st_size}
+                  data=p.read_bytes()
+                  entry["sha256"]=hashlib.sha256(data).hexdigest()
+                  entry["header_hex"]=data[:32].hex()
+                  formats[data[:8].hex()]+=1
+                  if data[:4]==b"FC2p" and len(data)>=12:
+                      version,count=struct.unpack_from("<II",data,4)
+                      if len(data)==12+4*count and count<=256:
+                          values=struct.unpack_from("<"+"f"*count,data,12)
+                          entry["decoded_candidate"]={"version":version,"count":count,"values":[v if math.isfinite(v) else None for v in values]}
+                  entry["format_mapping_verified"]=False
+                  if "decoded_candidate" in entry:
+                      try:
+                          fx.preset_data=baseline
+                          state=bytearray(baseline)
+                          if len(state)!=335 or state[48:52]!=b"FabF" or struct.unpack_from("<I",state,79)[0]!=46:
+                              raise ValueError("Unexpected native state layout")
+                          state[83:267]=data[12:196]
+                          fx=pb.load_plugin(os.environ["REFERENCE_VST3"], initialization_timeout=30)
+                          fx.preset_data=bytes(state)
+                          fx.process(np.zeros((2,4096),dtype=np.float32),48000,reset=False)
+                          restored=bytes(fx.preset_data)
+                          entry["roundtrip_exact"]=restored[83:267]==data[12:196]
+                          entry["restored_parameters"]={k:{"display":str(getattr(fx,k)),"raw":float(v.raw_value)} for k,v in fx.parameters.items()}
+                          entry["format_mapping_verified"]=False
+                          entry["fresh_instance_readback"]=True
+                      except Exception as e:
+                          entry["roundtrip_error"]=str(e)
+                      finally:
+                          fx.preset_data=baseline
+                  try:
+                      fx.load_preset(str(p))
+                      entry["parameters"]={k:str(getattr(fx,k)) for k in fx.parameters}
+                      entry["status"]="loaded"
+                  except Exception as e:
+                      entry.update(status="failed",error=str(e))
+                  inventory.append(entry)
+              converted=[]
+              for entry in inventory:
+                  if "decoded_candidate" not in entry:
+                      converted.append({"path":entry["path"],"status":"unsupported_format"})
+                      continue
+                  fx=pb.load_plugin(os.environ["REFERENCE_VST3"],initialization_timeout=30)
+                  vals=entry["decoded_candidate"]["values"]
+                  for k,c in calibration.items():
+                      target=vals[c["slot"]]
+                      samples=sorted(c["samples"],key=lambda x:x["stored"])
+                      nearest=min(samples,key=lambda x:abs(x["stored"]-target))
+                      raw=nearest["raw"]
+                      for a,b in zip(samples,samples[1:]):
+                          if a["stored"]<=target<=b["stored"] and b["stored"]>a["stored"]:
+                              raw=a["raw"]+(b["raw"]-a["raw"])*(target-a["stored"])/(b["stored"]-a["stored"])
+                              break
+                      fx.parameters[k].raw_value=max(0,min(1,raw))
+                  fx.process(np.zeros((2,4096),dtype=np.float32),48000,reset=False)
+                  state=bytes(fx.preset_data)
+                  errors={k:abs(struct.unpack_from("<f",state,83+4*c["slot"])[0]-vals[c["slot"]]) for k,c in calibration.items()}
+                  converted.append({"path":entry["path"],"status":"converted","parameters":{k:str(getattr(fx,k)) for k in calibration},"stored_errors":errors,"max_error":max(errors.values())})
+              (out/"converted-presets.json").write_text(json.dumps(converted,indent=2),encoding="utf-8")
+              (out/"preset-inventory.json").write_text(json.dumps(inventory,indent=2),encoding="utf-8")
+              status["factory_preset_inventory"]={"found":len(files),"loaded":sum(x["status"]=="loaded" for x in inventory)}
+              status["preset_format_headers"]=dict(formats)
+              print("PRESET_INVENTORY",status["factory_preset_inventory"],flush=True)
+              save()
+              print("REFERENCE_LOADED",fx.name,flush=True)
+          except Exception as e:
+              status.update(error_type=type(e).__name__,error=str(e))
+              save()
+              raise
+          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/apex-reference-load.py"
+          python "$env:RUNNER_TEMP/apex-reference-load.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Cleanup reference
+        if: always()
+        shell: pwsh
+        run: |
+          $dir=Join-Path $env:RUNNER_TEMP 'apex-reference'
+          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reference-load-evidence
+          path: ${{ runner.temp }}/apex-reference-evidence
+          if-no-files-found: warn
