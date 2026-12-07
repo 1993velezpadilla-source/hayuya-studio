@@ -69,6 +69,19 @@ jobs:
               if ($LASTEXITCODE -ne 0 -or !(Test-Path $wav)) { $failed=$true }
             }
           }
+          foreach ($freq in @(0.25,0.575188457965851,0.85)) {
+            foreach ($q in @(0.25,0.5,0.75)) {
+              foreach ($gain in @(0.25,0.75)) {
+                $tag="bell-$freq-$q-$gain"
+                $plan=Join-Path $out "$tag.json"
+                @{initial=@(@{index=0;value=1},@{index=2;value=$freq},@{index=3;value=$gain},@{index=4;value=$q},@{index=5;value=0})} | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 $plan
+                $env:REA_PARAMETER_PLAN=$plan
+                $wav=Join-Path $out "$tag.wav"
+                & $exe.FullName $env:REFERENCE_VST3 effect 48000 128 $wav $input 2>&1 | Tee-Object (Join-Path $out "$tag.txt")
+                if ($LASTEXITCODE -ne 0 -or !(Test-Path $wav)) { $failed=$true }
+              }
+            }
+          }
           Remove-Item Env:REA_PARAMETER_PLAN
           if ($failed) { throw 'One or more captures failed' }
           '{"status":"native_capture_complete"}' | Set-Content (Join-Path $out 'status.json')
