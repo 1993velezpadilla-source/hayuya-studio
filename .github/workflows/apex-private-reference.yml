@@ -100,12 +100,14 @@ jobs:
                           if len(state)!=335 or state[48:52]!=b"FabF" or struct.unpack_from("<I",state,79)[0]!=46:
                               raise ValueError("Unexpected native state layout")
                           state[83:267]=data[12:196]
+                          fx=pb.load_plugin(os.environ["REFERENCE_VST3"], initialization_timeout=30)
                           fx.preset_data=bytes(state)
                           fx.process(np.zeros((2,4096),dtype=np.float32),48000,reset=False)
                           restored=bytes(fx.preset_data)
                           entry["roundtrip_exact"]=restored[83:267]==data[12:196]
                           entry["restored_parameters"]={k:{"display":str(getattr(fx,k)),"raw":float(v.raw_value)} for k,v in fx.parameters.items()}
-                          entry["format_mapping_verified"]=entry["roundtrip_exact"]
+                          entry["format_mapping_verified"]=False
+                          entry["fresh_instance_readback"]=True
                       except Exception as e:
                           entry["roundtrip_error"]=str(e)
                       finally:
