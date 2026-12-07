@@ -1,0 +1,34 @@
+name: Ponoko V6.4 Binary Recovery
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/hayuya-native-dual-v3]
+    paths: ['.github/workflows/ponoko-v6-4.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ponoko-V6.3-1024-Recovery
+          run-id: 47742686962
+          github-token: ${{ github.token }}
+          path: recovery
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==2.2.6 scipy trimesh==4.7.4 fast-simplification
+      - run: python tools/ponoko-v6-4.py
+      - run: |
+          npm install gltf-validator
+          node -e 'const fs=require("fs"),v=require("gltf-validator"); (async()=>{let fail=false;for(const f of fs.readdirSync("reports/v64").filter(x=>x.endsWith(".glb"))){const r=await v.validateBytes(new Uint8Array(fs.readFileSync("reports/v64/"+f)),{uri:f});fs.writeFileSync("reports/v64/"+f+".validation.json",JSON.stringify(r,null,2));console.log(f,r.issues.numErrors);fail ||= r.issues.numErrors>0;}if(fail)process.exitCode=1;})().catch(e=>{console.error(e);process.exitCode=1})'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ponoko-V6.4-Recovered
+          path: reports/v64/
