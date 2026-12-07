@@ -1,0 +1,47 @@
+name: Ponoko V6.2 Synthetic Seam Regression
+on:
+  push:
+    branches: [research/hayuya-native-dual-v3]
+    paths: ['.github/workflows/ponoko-v6-2-seam-test.yml']
+permissions:
+  contents: read
+jobs:
+  seam-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==2.2.6 scikit-image==0.25.2 trimesh==4.7.4
+      - run: |
+          python -u - <<'PY'
+          import numpy as np, trimesh
+          from skimage.measure import marching_cubes
+          n=1024; spacing=2.02/(n-1)
+          axis=np.linspace(-1.01,1.01,n,dtype=np.float32)
+          vertices=[]; faces=[]; offset=0
+          for i in range(0,n-1,64):
+              for j in range(0,n-1,64):
+                  for k in range(0,n-1,64):
+                      starts=np.array([i,j,k]); ends=np.minimum(starts+64,n-1)
+                      a,b,c=[axis[l:h+1] for l,h in zip(starts,ends)]
+                      if any(v.min()>hi or v.max()<lo for v,lo,hi in zip((a,b,c),(-.37,-.43,-.39),(.49,.39,.47))): continue
+                      field=1-((a[:,None,None]-.06)/.43)**2-((b[None,:,None]+.02)/.41)**2-((c[None,None,:]-.04)/.43)**2
+                      if field.min()<0<field.max():
+                          vv,ff,_,_=marching_cubes(field,level=0,spacing=(1.,)*3,gradient_direction="ascent",allow_degenerate=False)
+                          vertices.append(vv.astype(np.float64)+starts)
+                          faces.append(ff+offset); offset+=len(vv)
+          mesh=trimesh.Trimesh(vertices=np.concatenate(vertices),faces=np.concatenate(faces),process=False)
+          mesh.merge_vertices(digits_vertex=7)
+          mesh.vertices=mesh.vertices*spacing-1.01
+          mesh.update_faces(mesh.nondegenerate_faces())
+          mesh.update_faces(mesh.unique_faces())
+          mesh.remove_unreferenced_vertices()
+          counts=np.bincount(mesh.edges_unique_inverse)
+          print(dict(resolution=n,faces=len(mesh.faces),boundary_edges=int((counts==1).sum()),nonmanifold_edges=int((counts>2).sum()),watertight=mesh.is_watertight,winding_consistent=mesh.is_winding_consistent,volume=mesh.volume))
+          assert mesh.is_watertight and mesh.is_winding_consistent and mesh.volume>0
+          PY
