@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install numpy==2.2.6 scipy trimesh==4.7.4 fast-simplification
+      - run: pip install numpy==2.2.6 scipy trimesh==4.7.4 fast-simplification networkx==3.6.1
       - run: python tools/ponoko-v6-4.py
       - run: |
           npm install gltf-validator
