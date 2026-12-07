@@ -63,8 +63,14 @@ jobs:
               root=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-reference"/"presets"
               files=[p for p in root.rglob("*.ffp") if any(x.lower()=="pro-c 2" for x in p.parts)]
               inventory=[]
+              import hashlib, collections
+              formats=collections.Counter()
               for p in sorted(files):
                   entry={"path":str(p.relative_to(root)),"size":p.stat().st_size}
+                  data=p.read_bytes()
+                  entry["sha256"]=hashlib.sha256(data).hexdigest()
+                  entry["header_hex"]=data[:32].hex()
+                  formats[data[:8].hex()]+=1
                   try:
                       fx.load_preset(str(p))
                       entry["parameters"]={k:str(getattr(fx,k)) for k in fx.parameters}
@@ -74,6 +80,7 @@ jobs:
                   inventory.append(entry)
               (out/"preset-inventory.json").write_text(json.dumps(inventory,indent=2),encoding="utf-8")
               status["factory_preset_inventory"]={"found":len(files),"loaded":sum(x["status"]=="loaded" for x in inventory)}
+              status["preset_format_headers"]=dict(formats)
               print("PRESET_INVENTORY",status["factory_preset_inventory"],flush=True)
               save()
               print("REFERENCE_LOADED",fx.name,flush=True)
