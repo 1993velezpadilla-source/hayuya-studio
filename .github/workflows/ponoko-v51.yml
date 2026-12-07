@@ -1,0 +1,54 @@
+name: Ponoko V5.1 Fast 512 CPU
+on:
+  push:
+    branches: [research/ponoko-v5-fast]
+    paths: ['.github/workflows/ponoko-v51.yml']
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c87becd2b8225728dafa7b09c08f373ffe47286a
+          path: reference-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'onnxruntime==1.32.0' 'numpy==2.2.6' 'pillow==11.3.0' 'huggingface_hub>=0.34,<2' 'scikit-image==0.25.2' 'trimesh==4.7.4'
+      - run: nproc && lscpu && free -h
+      - run: python -u tools/ponoko-v51.py --resolution 512 --threads 4 --image reference-source/cpu-jobs/1f04b6e3e07b1d001c92ebf8d52d8d0c/reference.png
+      - name: Compare certified baseline
+        run: |
+          python - <<'PY'
+          import json
+          r=json.load(open('reports/mini-cpu/result.json'))
+          m=r['meshes'][0]
+          assert r['status']=='PASS' and m['watertight'] and m['winding_consistent'] and m['signed_volume']>0
+          assert m['resolution']==512 and m['queried_points']==19728343
+          assert abs(m['faces']/2377458-1)<0.001
+          assert abs(m['signed_volume']/1.199014066888234-1)<0.001
+          print('Baseline geometry metrics PASS; speedup:',1790.622/r['elapsed_seconds'])
+          assert r['elapsed_seconds']<1790.622, 'No speed improvement'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ponoko-V51-512-Fast-CPU
+          path: |
+            reports/mini-cpu/generated-512.glb
+            reports/mini-cpu/result.json
+          if-no-files-found: warn
+          retention-days: 14
