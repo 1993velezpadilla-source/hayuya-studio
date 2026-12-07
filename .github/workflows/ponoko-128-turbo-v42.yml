@@ -1,0 +1,36 @@
+name: Ponoko V4.2 LOD recovery
+on:
+  push:
+    branches: [research/ponoko-128-turbo-v42]
+    paths: ['.github/workflows/ponoko-128-turbo-v42.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lod:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16035038881'
+          run-id: '47762654387'
+          github-token: ${{ github.token }}
+          path: reports/mini-cpu
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy==2.2.6 trimesh==4.7.4 fast-simplification==0.1.12 scipy
+      - run: |
+          find reports -type f
+          p=$(find reports -type f -name generated-128.glb -print -quit)
+          test -n "$p"
+          if [ "$p" != reports/mini-cpu/generated-128.glb ]; then cp "$p" reports/mini-cpu/generated-128.glb; fi
+          python -u tools/lod-v41.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ponoko-V41-LOD
+          path: |
+            reports/mini-cpu/lod-*.glb
+            reports/mini-cpu/lod-diagnostics.json
