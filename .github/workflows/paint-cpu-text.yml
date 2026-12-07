@@ -1,0 +1,31 @@
+name: Hayuya Paint V4 CPU Text Encoder
+on:
+  push:
+    branches: [research/ponoko-v5-fast]
+    paths: ['.github/workflows/paint-cpu-text.yml']
+permissions:
+  contents: read
+jobs:
+  encoder:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: c87becd2b8225728dafa7b09c08f373ffe47286a
+          path: reference-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install 'transformers>=4.48,<5' pillow safetensors 'huggingface_hub>=0.34,<1'
+      - run: python -u tools/paint-cpu-text.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paint-cpu-text
+          path: reports/paint-text.json
+          if-no-files-found: error
