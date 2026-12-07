@@ -41,7 +41,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $zip=Join-Path $env:RUNNER_TEMP 'apex-reference/factorypresets.zip'
-          Invoke-WebRequest -Uri 'https://www.fabfilter.com/support/downloads/factorypresets.zip' -OutFile $zip
+          Invoke-WebRequest -Uri 'https://www.fabfilter.com/downloads/support/factorypresets.zip' -OutFile $zip
           Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'apex-reference/presets')
       - name: Instantiate VST3 using REA Audio host
         shell: pwsh
