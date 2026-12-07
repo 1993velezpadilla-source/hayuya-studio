@@ -1,7 +1,7 @@
-name: APEX private REA Windows load
+name: APEX private REA preset inventory
 on:
   push:
-    branches: [lab/apex-precision-c-reference-20261204]
+    branches: [lab/apex-precision-c-preset-inventory-20261207]
     paths: ['.github/workflows/apex-private-reference.yml']
 permissions:
   contents: read
@@ -51,6 +51,9 @@ jobs:
               fx=pb.load_plugin(os.environ["REFERENCE_VST3"], initialization_timeout=30)
               assert fx.is_effect and not fx.is_instrument
               status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters),license_status="not_independently_verified")
+              status["parameters"]={k:{"value":str(getattr(fx,k)), "raw_value":str(getattr(v,"raw_value",None)), "valid_values":str(getattr(v,"valid_values",None))} for k,v in fx.parameters.items()}
+              status["preset_api_members"]=[k for k in dir(fx) if "preset" in k.lower() or "program" in k.lower()]
+              status["factory_preset_inventory"]="not_verified"
               save()
               print("REFERENCE_LOADED",fx.name,flush=True)
           except Exception as e:
