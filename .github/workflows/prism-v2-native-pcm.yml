@@ -58,6 +58,18 @@ jobs:
               Get-FileHash $wav
             }
           }
+          $input=Join-Path $out 'input-48000.wav'
+          foreach ($gain in @(0.25,0.75)) {
+            foreach ($shape in @(0,1,2,3,4,5,6,7,8,9)) {
+              $plan=Join-Path $out "plan-$gain-$shape.json"
+              @{initial=@(@{index=0;value=1},@{index=3;value=$gain},@{index=5;value=($shape/9.0)})} | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 $plan
+              $env:REA_PARAMETER_PLAN=$plan
+              $wav=Join-Path $out "shape-$gain-$shape.wav"
+              & $exe.FullName $env:REFERENCE_VST3 effect 48000 128 $wav $input 2>&1 | Tee-Object (Join-Path $out "shape-$gain-$shape.txt")
+              if ($LASTEXITCODE -ne 0 -or !(Test-Path $wav)) { $failed=$true }
+            }
+          }
+          Remove-Item Env:REA_PARAMETER_PLAN
           if ($failed) { throw 'One or more captures failed' }
           '{"status":"native_capture_complete"}' | Set-Content (Join-Path $out 'status.json')
       - name: Remove reference binary
