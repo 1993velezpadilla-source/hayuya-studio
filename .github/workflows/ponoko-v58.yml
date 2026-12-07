@@ -1,0 +1,72 @@
+name: Ponoko V5.8 CPU Microbenchmark
+on:
+  push:
+    branches: [research/ponoko-v5-fast]
+    paths: ['.github/workflows/ponoko-v58.yml']
+permissions:
+  contents: read
+jobs:
+  generate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+        backend: [OpenVINOExecutionProvider]
+        precision: [FP32]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 330
+    env:
+      HAYUYA_PRECISION: ${{ matrix.precision }}
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c87becd2b8225728dafa7b09c08f373ffe47286a
+          path: reference-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install py-cpuinfo psutil 'numpy==2.2.6' 'pillow==11.3.0' 'huggingface_hub>=0.34,<2' 'scikit-image==0.25.2' 'trimesh==4.7.4'
+      - name: Install runtime
+        run: |
+          if [ '${{ matrix.backend }}' = 'OpenVINOExecutionProvider' ]; then
+            pip install onnxruntime-openvino==1.24.1
+          else
+            pip install onnxruntime==1.32.0
+          fi
+      - run: python -c "import platform,psutil; print(platform.platform(),platform.processor(),psutil.cpu_count(),psutil.virtual_memory())"
+      - name: Inspect native execution providers
+        run: python -c "import onnxruntime as o; print(o.get_available_providers()); print(o.get_build_info())"
+      - run: python -m py_compile tools/ponoko-v58.py
+      - run: python -u tools/ponoko-v58.py --provider ${{ matrix.backend }} --probe-only --resolution 512 --threads 4 --batch 2048 --image reference-source/cpu-jobs/1f04b6e3e07b1d001c92ebf8d52d8d0c/reference.png
+      - name: Compare certified baseline
+        run: |
+          python - <<'PY'
+          import json
+          r=json.load(open('reports/mini-cpu/result.json'))
+          assert r['status']=='PASS' and r['stage']=='probe_complete'
+          assert r['requested_precision']=='FP32'
+          trials=r['cpu_calibration']['trials']
+          assert len(trials)==24
+          for t in sorted(trials,key=lambda t:t['median_seconds']): print(t)
+          print('Selected:',r['cpu_calibration']['selected'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ponoko-V58-${{ matrix.os }}-${{ matrix.precision }}
+          path: |
+            reports/mini-cpu/result.json
+          if-no-files-found: warn
+          retention-days: 14
