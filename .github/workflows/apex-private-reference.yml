@@ -76,6 +76,28 @@ jobs:
                       probes[k]={"error":str(e)}
               fx.preset_data=baseline
               (out/"parameter-probes.json").write_text(json.dumps(probes,indent=2),encoding="utf-8")
+              calibration={}
+              import struct, math
+              for k,probe in probes.items():
+                  offsets=probe.get("changed_offsets",[])
+                  slots={ (i-83)//4 for i in offsets if 83<=i<267 }
+                  if len(slots)!=1: continue
+                  slot=next(iter(slots))
+                  samples=[]
+                  try:
+                      fx.preset_data=baseline
+                      for j in range(129):
+                          fx.parameters[k].raw_value=j/128
+                          fx.process(np.zeros((2,512),dtype=np.float32),48000,reset=False)
+                          state=bytes(fx.preset_data)
+                          value=struct.unpack_from("<f",state,83+4*slot)[0]
+                          if math.isfinite(value):
+                              samples.append({"stored":value,"raw":float(fx.parameters[k].raw_value),"display":str(getattr(fx,k))})
+                      calibration[k]={"slot":slot,"samples":samples}
+                  except Exception as e:
+                      calibration[k]={"slot":slot,"error":str(e),"samples":samples}
+              fx.preset_data=baseline
+              (out/"parameter-calibration.json").write_text(json.dumps(calibration,indent=2),encoding="utf-8")
               root=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-reference"/"presets"
               files=[p for p in root.rglob("*.ffp") if any(x.lower()=="pro-c 2" for x in p.parts)]
               inventory=[]
