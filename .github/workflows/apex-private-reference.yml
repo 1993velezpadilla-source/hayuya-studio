@@ -60,6 +60,20 @@ jobs:
               status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters),license_status="not_independently_verified")
               status["parameters"]={k:{"value":str(getattr(fx,k)), "raw_value":str(getattr(v,"raw_value",None)), "valid_values":str(getattr(v,"valid_values",None))} for k,v in fx.parameters.items()}
               status["preset_api_members"]=[k for k in dir(fx) if "preset" in k.lower() or "program" in k.lower()]
+              probes={}
+              baseline=bytes(fx.preset_data)
+              for k,v in fx.parameters.items():
+                  try:
+                      fx.preset_data=baseline
+                      before=bytes(fx.preset_data)
+                      old=float(v.raw_value)
+                      v.raw_value=0.83 if old<0.5 else 0.17
+                      after=bytes(fx.preset_data)
+                      probes[k]={"before_size":len(before),"after_size":len(after),"before_header":before[:64].hex(),"after_header":after[:64].hex(),"changed_offsets":[i for i,(a,b) in enumerate(zip(before,after)) if a!=b],"before_hex":before.hex(),"after_hex":after.hex(),"raw_before":old,"raw_after":float(v.raw_value)}
+                  except Exception as e:
+                      probes[k]={"error":str(e)}
+              fx.preset_data=baseline
+              (out/"parameter-probes.json").write_text(json.dumps(probes,indent=2),encoding="utf-8")
               root=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-reference"/"presets"
               files=[p for p in root.rglob("*.ffp") if any(x.lower()=="pro-c 2" for x in p.parts)]
               inventory=[]
