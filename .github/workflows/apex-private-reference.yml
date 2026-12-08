@@ -1,7 +1,7 @@
-name: APEX private REA Windows load
+name: APEX Valhalla REA Windows load
 on:
   push:
-    branches: [lab/apex-precision-c-reference-20261204]
+    branches: [lab/apex-valhalla-reference-20261208]
     paths: ['.github/workflows/apex-private-reference.yml']
 permissions:
   contents: read
@@ -18,15 +18,19 @@ jobs:
           $out=Join-Path $env:RUNNER_TEMP 'apex-reference-evidence'
           New-Item -ItemType Directory -Force $dir,$out | Out-Null
           '{"status":"download_pending"}' | Set-Content (Join-Path $out 'status.json')
-          $page=Invoke-WebRequest -Uri 'https://www.mediafire.com/file/7wv8hyztvgiehhn/FabFilter+Pro-C+2.vst3/file' -UseBasicParsing
+          $page=Invoke-WebRequest -Uri 'https://www.mediafire.com/file/adeb0nlbcqqmvvb/ValhallaVintageVerb.vst3/file' -UseBasicParsing
           $button=$page.Links | Where-Object { $_.id -eq 'downloadButton' } | Select-Object -First 1
           if (!$button -or !$button.href) { throw 'Download button unavailable' }
           $uri=[uri]$button.href
           if ($uri.Scheme -cne 'https' -or !$uri.Host.EndsWith('.mediafire.com',[StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected download host' }
-          $file=Join-Path $dir 'FabFilter Pro-C 2.vst3'
+          $file=Join-Path $dir 'ValhallaVintageVerb.vst3'
           Invoke-WebRequest -Uri $uri -OutFile $file -UseBasicParsing
-          if ((Get-Item -LiteralPath $file).Length -ne 2798592) { throw 'Size mismatch' }
-          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine '9c7ff396b7b503e9ac43b9031d3c73169597c426b79106674349f363455aa3d2') { throw 'SHA256 mismatch' }
+          if ((Get-Item -LiteralPath $file).Length -ne 5165056) { throw 'Size mismatch' }
+          $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+          @{status='size_verified_hash_pending';sha256=$hash;size=5165056} | ConvertTo-Json | Set-Content (Join-Path $out 'status.json')
+          $expected='${{ vars.VALHALLA_ORIGINAL_SHA256 }}'
+          if (!$expected) { throw 'Original Library SHA256 required before loading' }
+          if ($hash -ine $expected) { throw 'SHA256 mismatch' }
           "REFERENCE_VST3=$file" >> $env:GITHUB_ENV
           '{"status":"exact_binary_verified"}' | Set-Content (Join-Path $out 'status.json')
           Write-Host 'EXACT_BINARY_VERIFIED'
