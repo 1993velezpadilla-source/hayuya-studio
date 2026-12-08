@@ -1,0 +1,29 @@
+name: Hayuya Paint V8 CPU UV Bake
+on:
+  push:
+    branches: [research/ponoko-v5-fast]
+    paths: ['.github/workflows/paint-cpu-bake-v8.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy scipy trimesh xatlas fast-simplification pillow numba
+      - run: |
+          gh run download 47845747344 --dir geometry
+          gh run download 48144277279 --dir views
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python -u tools/paint-cpu-bake-v8.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ponoko-v8-textured
+          path: reports/
