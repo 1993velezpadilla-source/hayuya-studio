@@ -58,6 +58,36 @@ jobs:
               status.update(status="loaded",plugin=fx.name,parameter_names=list(fx.parameters),license_status="not_independently_verified")
               save()
               print("REFERENCE_LOADED",fx.name,flush=True)
+              import numpy as np, soundfile as sf, time
+              measurements=[]
+              for sr in (44100,48000):
+                  for block in (128,512):
+                      fx=pb.load_plugin(os.environ["REFERENCE_VST3"], initialization_timeout=30)
+                      if "mix" in fx.parameters: fx.parameters["mix"].raw_value=1.0
+                      x=np.zeros((2,sr*12),dtype=np.float32)
+                      x[:,sr//2]=0.5
+                      start=time.perf_counter()
+                      y=fx(x,sr,buffer_size=block,reset=True)
+                      elapsed=time.perf_counter()-start
+                      assert np.isfinite(y).all()
+                      tail=y[:,sr//2+int(sr*.01):]
+                      e=np.sum(tail.astype(np.float64)**2,axis=0)
+                      peak=float(np.max(np.abs(tail)))
+                      assert peak>1e-8, "No measurable wet tail"
+                      edc=np.cumsum(e[::-1])[::-1]
+                      db=10*np.log10(np.maximum(edc,1e-30)/max(edc[0],1e-30))
+                      idx=np.flatnonzero((db<=-5)&(db>=-35))
+                      rt=None
+                      if len(idx)>10:
+                          slope=np.polyfit(idx/sr,db[idx],1)[0]
+                          if slope<0: rt=float(-60/slope)
+                      corr=float(np.corrcoef(tail)[0,1])
+                      measurements.append(dict(sample_rate=sr,buffer=block,wet_peak=peak,rt60_estimate=rt,render_ms=elapsed*1000,stereo_correlation=corr if np.isfinite(corr) else None,parameters={k:str(v.raw_value) for k,v in fx.parameters.items()}))
+                      sf.write(out/f"impulse-{sr}-{block}.wav",y.T,sr,subtype="FLOAT")
+              (out/"measurements.json").write_text(json.dumps(measurements,indent=2,allow_nan=False))
+              status.update(processing_status="finite_nonzero_tail_verified")
+              save()
+              print("DSP_PROCESSING_VERIFIED",json.dumps(measurements),flush=True)
           except Exception as e:
               status.update(error_type=type(e).__name__,error=str(e))
               save()
