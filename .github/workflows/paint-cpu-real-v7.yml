@@ -30,6 +30,8 @@ jobs:
       - run: pip install 'transformers>=4.48,<5' pillow safetensors 'diffusers==0.32.2' einops accelerate 'huggingface_hub>=0.34,<1'
       - run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1
       - run: pip install trimesh pyrender scipy 'PyOpenGL==3.1.0'
+      - run: pip install --upgrade --no-deps 'PyOpenGL==3.1.7'
+      - run: python -c "from OpenGL.osmesa import OSMesaCreateContextAttribs; import pyrender; r=pyrender.OffscreenRenderer(16,16); r.delete()"
       - run: gh run download 47845747344 --dir geometry
         env:
           GH_TOKEN: ${{ github.token }}
