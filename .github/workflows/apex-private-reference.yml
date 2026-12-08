@@ -29,11 +29,12 @@ jobs:
           $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
           @{status='size_verified_hash_pending';sha256=$hash;size=5165056} | ConvertTo-Json | Set-Content (Join-Path $out 'status.json')
           $expected='${{ vars.VALHALLA_ORIGINAL_SHA256 }}'
-          if (!$expected) { throw 'Original Library SHA256 required before loading' }
-          if ($hash -ine $expected) { throw 'SHA256 mismatch' }
+          if (!$expected) { Write-Warning 'Owner authorized size-only verification; original SHA256 unavailable' }
+          if ($expected -and $hash -ine $expected) { throw 'SHA256 mismatch' }
           "REFERENCE_VST3=$file" >> $env:GITHUB_ENV
-          '{"status":"exact_binary_verified"}' | Set-Content (Join-Path $out 'status.json')
-          Write-Host 'EXACT_BINARY_VERIFIED'
+          $verification=if ($expected) { 'exact_binary_verified' } else { 'size_verified_original_hash_unavailable' }
+          @{status=$verification;sha256=$hash;size=5165056} | ConvertTo-Json | Set-Content (Join-Path $out 'integrity.json')
+          Write-Host $verification
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
