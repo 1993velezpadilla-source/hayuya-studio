@@ -1,0 +1,42 @@
+name: Hayuya Paint V7 Real Ponoko CPU Views
+on:
+  push:
+    branches: [research/ponoko-v5-fast]
+    paths: ['.github/workflows/paint-cpu-real-v7.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encoder:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      PYOPENGL_PLATFORM: osmesa
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: c87becd2b8225728dafa7b09c08f373ffe47286a
+          path: reference-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install 'transformers>=4.48,<5' pillow safetensors 'diffusers==0.32.2' einops accelerate 'huggingface_hub>=0.34,<1'
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1
+      - run: pip install trimesh pyrender scipy 'PyOpenGL==3.1.0'
+      - run: gh run download 47845747344 --dir geometry
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python -u tools/paint-cpu-real-v7.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paint-cpu-real-v7
+          path: reports/
+          if-no-files-found: error
