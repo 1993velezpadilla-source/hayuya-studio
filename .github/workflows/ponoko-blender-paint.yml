@@ -1,0 +1,25 @@
+name: Ponoko Blender CPU Paint
+on:
+  push:
+    branches: [research/ponoko-v5-fast]
+    paths: ['.github/workflows/ponoko-blender-paint.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y blender
+      - run: |
+          gh run download 47845747344 --dir geometry
+          gh run download 48144277279 --dir views
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: blender -b --python-exit-code 1 --python tools/ponoko-blender-paint.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ponoko-blender-painted
+          path: reports/
