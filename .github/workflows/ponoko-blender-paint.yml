@@ -12,13 +12,13 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y blender
+      - run: sudo apt-get update && sudo apt-get install -y blender python3-numpy
       - run: |
           gh run download 47845747344 --dir geometry
           gh run download 48144277279 --dir views
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: blender -b --python-exit-code 1 --python tools/ponoko-blender-paint.py
+      - run: blender -b --python-use-system-env --python-exit-code 1 --python tools/ponoko-blender-paint.py
       - uses: actions/upload-artifact@v4
         with:
           name: ponoko-blender-painted
